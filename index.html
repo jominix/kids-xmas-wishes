@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c2a22">
+  <meta name="description" content="A private, kid-friendly Christmas wish board. Wishes stay on this device.">
+  <title>Christmas Wish Board</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%84%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <canvas id="snow" aria-hidden="true"></canvas>
+  <div class="sky-glow" aria-hidden="true"></div>
+  <div class="string-lights" aria-hidden="true"></div>
+
+  <div class="page">
+    <header class="hero">
+      <p class="eyebrow">A family wish board</p>
+      <h1>Christmas Wish Board</h1>
+      <p class="tagline">Kids pin a gift wish. Anyone can be a Secret Santa. Everything stays on this device, not on the internet.</p>
+      <div id="countdown" class="countdown" aria-live="polite">
+        <div class="count-block"><span id="count-days">0</span><small>days</small></div>
+        <div class="count-block"><span id="count-hours">0</span><small>hours</small></div>
+        <div class="count-block"><span id="count-mins">0</span><small>minutes</small></div>
+        <div class="count-block"><span id="count-secs">0</span><small>seconds</small></div>
+        <p id="countdown-label" class="countdown-label">until Christmas</p>
+      </div>
+    </header>
+
+    <main>
+      <section class="composer" aria-labelledby="composer-title">
+        <h2 id="composer-title">Pin a wish</h2>
+        <form id="wish-form" novalidate autocomplete="off">
+          <fieldset class="avatar-field">
+            <legend>Pick a festive icon</legend>
+            <div id="avatar-picker" class="avatar-picker"></div>
+            <input type="hidden" id="avatar" name="avatar" value="🎄">
+          </fieldset>
+
+          <div class="field-row">
+            <label class="field grow">
+              <span>First name or nickname</span>
+              <input id="kid-name" name="name" type="text" maxlength="20" autocomplete="off" required placeholder="Your first name">
+              <small class="hint">First name or nickname only. Please do not enter a surname, address, or school.</small>
+            </label>
+            <label class="field age-field">
+              <span>Age <em>(optional)</em></span>
+              <input id="kid-age" name="age" type="number" inputmode="numeric" min="1" max="17" placeholder="7">
+            </label>
+          </div>
+
+          <label class="field">
+            <span>What gift do you wish for?</span>
+            <input id="wish-text" name="wish" type="text" maxlength="140" required placeholder="What would you like?">
+            <small class="char-count" data-for="wish-text" data-max="140"></small>
+          </label>
+
+          <label class="field">
+            <span>Why do you want it? <em>(optional)</em></span>
+            <textarea id="wish-why" name="why" maxlength="220" rows="2" placeholder="Tell us why it would be special"></textarea>
+            <small class="char-count" data-for="wish-why" data-max="220"></small>
+          </label>
+
+          <p id="form-error" class="form-error" hidden role="alert"></p>
+          <button type="submit" class="btn btn-primary">Pin my wish</button>
+        </form>
+      </section>
+
+      <section class="board-section" aria-labelledby="board-title">
+        <div class="board-header">
+          <h2 id="board-title">The wish board</h2>
+          <p id="wish-count" class="wish-count"></p>
+        </div>
+        <div class="filters" id="filters"></div>
+        <div id="board" class="board"></div>
+        <p id="empty-state" class="empty-state" hidden>The board is waiting for wishes. Pin the first one above!</p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-actions">
+        <button type="button" id="btn-parent" class="btn btn-ghost">Parent mode</button>
+        <button type="button" id="btn-lock" class="btn btn-ghost" hidden>Lock parent mode</button>
+        <button type="button" id="btn-export" class="btn btn-ghost" hidden>Export JSON</button>
+        <button type="button" id="btn-import" class="btn btn-ghost" hidden>Import JSON</button>
+        <button type="button" id="btn-print" class="btn btn-ghost">Print / share list</button>
+        <button type="button" id="btn-change-pin" class="btn btn-ghost" hidden>Change PIN</button>
+      </div>
+      <input type="file" id="import-file" accept="application/json,.json" hidden>
+      <p class="privacy-note">Privacy first: only a first name or nickname is needed. Wishes are saved in this browser on this device. They are not uploaded anywhere. A Secret Santa grant on this page will not show up on another phone unless you export the list, or later add a shared store.</p>
+    </footer>
+  </div>
+
+  <dialog id="grant-dialog" class="modal">
+    <form id="grant-form" method="dialog">
+      <h2>Grant this wish</h2>
+      <p id="grant-wish-preview" class="modal-lead"></p>
+      <label class="field">
+        <span>Your name, or type Secret Santa</span>
+        <input id="granter-name" type="text" maxlength="30" required placeholder="Secret Santa">
+      </label>
+      <label class="field">
+        <span>A note for parents <em>(optional)</em></span>
+        <textarea id="granter-note" maxlength="160" rows="2" placeholder="I will look for this on Saturday"></textarea>
+      </label>
+      <p class="hint">The kids will only see that a Secret Santa is granting this wish. Your name stays hidden so it can be a surprise. Parents can see who offered.</p>
+      <p id="grant-error" class="form-error" hidden role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" value="cancel" id="grant-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">I will grant this wish</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="parent-dialog" class="modal">
+    <form id="parent-form" method="dialog">
+      <h2 id="parent-title">Parent mode</h2>
+      <p id="parent-lead" class="modal-lead"></p>
+      <label class="field">
+        <span id="pin-label">PIN</span>
+        <input id="parent-pin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="8" autocomplete="off" required placeholder="4 to 8 digits">
+      </label>
+      <label class="field" id="pin-confirm-wrap" hidden>
+        <span>Confirm PIN</span>
+        <input id="parent-pin-confirm" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="8" autocomplete="off" placeholder="Enter it again">
+      </label>
+      <p class="hint" id="parent-hint">This PIN is a gentle lock so kids do not delete wishes or peek at Secret Santa names. It is stored only on this device, as a hash. It is not strong security.</p>
+      <p id="parent-error" class="form-error" hidden role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="parent-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="parent-submit">Continue</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="modal">
+    <form id="confirm-form" method="dialog">
+      <h2 id="confirm-title">Are you sure?</h2>
+      <p id="confirm-lead" class="modal-lead"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="confirm-cancel">Cancel</button>
+        <button type="submit" class="btn btn-danger" id="confirm-ok">Yes, continue</button>
+        <button type="button" class="btn btn-danger" id="confirm-replace" hidden>Replace board</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="print-dialog" class="modal print-sheet">
+    <div class="print-toolbar">
+      <h2>Print or share the list</h2>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="print-copy">Copy as text</button>
+        <button type="button" class="btn btn-primary" id="print-go">Print</button>
+        <button type="button" class="btn btn-ghost" id="print-close">Close</button>
+      </div>
+    </div>
+    <div id="print-list" class="print-list"></div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
