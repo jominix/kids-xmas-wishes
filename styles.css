@@ -627,6 +627,44 @@ textarea:focus {
   margin: 0 0 8px 18px;
 }
 
+
+.sync-status {
+  display: inline-block;
+  margin: 16px auto 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 0.92rem;
+  background: rgba(255, 246, 232, 0.12);
+  border: 1px solid rgba(248, 231, 176, 0.35);
+  color: var(--gold-soft);
+}
+
+.sync-status.shared {
+  background: rgba(26, 92, 67, 0.55);
+  border-color: #7ad1a0;
+  color: #e9fff3;
+}
+
+.sync-status.local {
+  background: rgba(255, 246, 232, 0.1);
+}
+
+.sync-status.warn {
+  background: rgba(142, 90, 16, 0.55);
+  border-color: var(--gold);
+  color: var(--gold-soft);
+}
+
+.wish-card.is-hidden {
+  opacity: 0.72;
+  outline: 2px dashed rgba(142, 36, 39, 0.45);
+}
+
+.badge.hidden-badge {
+  background: #5c4a1a;
+}
+
 @media (max-width: 640px) {
   .composer, .board-section, .site-footer {
     padding: 18px 14px 20px;

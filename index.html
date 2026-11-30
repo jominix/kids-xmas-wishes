@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0c2a22">
-  <meta name="description" content="A private, kid-friendly Christmas wish board. Wishes stay on this device.">
+  <meta name="description" content="A kid-friendly Christmas wish board. Wishes can stay on this device, or sync across the family when a shared board is connected.">
   <title>Christmas Wish Board</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%84%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -21,7 +21,7 @@
     <header class="hero">
       <p class="eyebrow">A family wish board</p>
       <h1>Christmas Wish Board</h1>
-      <p class="tagline">Kids pin a gift wish. Anyone can be a Secret Santa. Everything stays on this device, not on the internet.</p>
+      <p class="tagline" id="tagline">Kids pin a gift wish. Anyone can be a Secret Santa. Everything stays on this device until a shared board is connected.</p>
       <div id="countdown" class="countdown" aria-live="polite">
         <div class="count-block"><span id="count-days">0</span><small>days</small></div>
         <div class="count-block"><span id="count-hours">0</span><small>hours</small></div>
@@ -29,6 +29,7 @@
         <div class="count-block"><span id="count-secs">0</span><small>seconds</small></div>
         <p id="countdown-label" class="countdown-label">until Christmas</p>
       </div>
+      <p id="sync-status" class="sync-status" role="status"></p>
     </header>
 
     <main>
@@ -91,7 +92,7 @@
         <button type="button" id="btn-change-pin" class="btn btn-ghost" hidden>Change PIN</button>
       </div>
       <input type="file" id="import-file" accept="application/json,.json" hidden>
-      <p class="privacy-note">Privacy first: only a first name or nickname is needed. Wishes are saved in this browser on this device. They are not uploaded anywhere. A Secret Santa grant on this page will not show up on another phone unless you export the list, or later add a shared store.</p>
+      <p class="privacy-note" id="privacy-note">Privacy first: only a first name or nickname is needed. Until a shared board is connected, wishes stay in this browser on this device.</p>
     </footer>
   </div>
 
@@ -161,6 +162,9 @@
     <div id="print-list" class="print-list"></div>
   </dialog>
 
+  <script src="config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.js"></script>
+  <script src="store.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -33,6 +33,11 @@ const state = {
   wishes: [],
   filter: 'all',
   parent: false,
+  parentToken: null,
+  hasPin: false,
+  mode: 'local',
+  syncReady: false,
+  syncError: null,
   pendingGrantId: null,
   confirmAction: null,
   importIncoming: null,
@@ -283,13 +288,25 @@ function startLights() {
 }
 
 function isParentUnlocked() {
-  return sessionStorage.getItem(SESSION_PARENT) === '1' || state.parent;
+  return Boolean(state.parent || state.parentToken || sessionStorage.getItem(SESSION_PARENT) === '1');
 }
 
-function setParentUnlocked(on) {
+async function setParentUnlocked(on, token) {
   state.parent = on;
-  if (on) sessionStorage.setItem(SESSION_PARENT, '1');
-  else sessionStorage.removeItem(SESSION_PARENT);
+  state.parentToken = on ? (token || (window.WishboardStore && WishboardStore.getParentToken()) || 'local') : null;
+  if (on) {
+    sessionStorage.setItem(SESSION_PARENT, '1');
+    if (window.WishboardStore && state.parentToken) WishboardStore.setParentToken(state.parentToken);
+  } else {
+    sessionStorage.removeItem(SESSION_PARENT);
+    if (window.WishboardStore) WishboardStore.setParentToken(null);
+    state.parentToken = null;
+    if (state.filter === 'hidden') state.filter = 'all';
+    if (window.WishboardStore && WishboardStore.isShared()) {
+      state.wishes = await WishboardStore.loadWishes(null);
+    }
+  }
+  renderChrome();
   render();
 }
 
@@ -312,12 +329,14 @@ function forgetMyGrant(grantId) {
 function canUndoGrant(wish) {
   if (!wish.grant) return false;
   if (isParentUnlocked()) return true;
+  if (window.WishboardStore && WishboardStore.canUndo(wish.id)) return true;
   return myGrantIds().includes(wish.grant.grantId);
 }
 
 function uniqueNames() {
   const map = new Map();
   state.wishes.forEach((w) => {
+    if (w.hidden) return;
     const key = w.name.trim().toLowerCase();
     if (!map.has(key)) map.set(key, w.name.trim());
   });
@@ -326,7 +345,10 @@ function uniqueNames() {
 
 function visibleWishes() {
   const f = state.filter;
+  const parent = isParentUnlocked();
   return state.wishes.filter((w) => {
+    if (f === 'hidden') return parent && w.hidden;
+    if (w.hidden) return false;
     if (f === 'all') return true;
     if (f === 'open') return !w.grant && !w.received;
     if (f === 'granted') return Boolean(w.grant) && !w.received;
@@ -370,6 +392,7 @@ function renderFilters() {
     { id: 'open', label: 'Still open' },
     { id: 'granted', label: 'Secret Santa' },
     { id: 'received', label: 'Received' },
+    ...(isParentUnlocked() ? [{ id: 'hidden', label: 'Hidden' }] : []),
     ...uniqueNames().map((name) => ({ id: 'kid:' + name.toLowerCase(), label: name })),
   ];
   options.forEach((opt) => {
@@ -393,7 +416,7 @@ function hashTone(id) {
 }
 
 function renderCard(wish) {
-  const card = el('article', 'wish-card' + (wish.received ? ' is-received' : ''));
+  const card = el('article', 'wish-card' + (wish.received ? ' is-received' : '') + (wish.hidden ? ' is-hidden' : ''));
   card.dataset.tone = String(Math.abs(hashTone(wish.id)) % 6);
   card.appendChild(el('span', 'pin'));
 
@@ -408,8 +431,12 @@ function renderCard(wish) {
   card.appendChild(el('p', 'card-wish', wish.wish));
   if (wish.why) card.appendChild(el('p', 'card-why', '"' + wish.why + '"'));
 
+  if (wish.hidden && isParentUnlocked()) {
+    card.appendChild(el('div', 'badge hidden-badge', 'Hidden from the public board'));
+  }
+
   if (wish.grant && !wish.received) {
-    if (isParentUnlocked()) {
+    if (isParentUnlocked() && wish.grant.grantedBy) {
       card.appendChild(el('div', 'badge parent-reveal', 'Being granted by ' + wish.grant.grantedBy));
       if (wish.grant.note) card.appendChild(el('p', 'card-note', 'Note: ' + wish.grant.note));
     } else {
@@ -417,12 +444,12 @@ function renderCard(wish) {
     }
   }
 
-  if (wish.received && isParentUnlocked() && wish.grant) {
+  if (wish.received && isParentUnlocked() && wish.grant && wish.grant.grantedBy) {
     card.appendChild(el('div', 'badge parent-reveal', 'Granted by ' + wish.grant.grantedBy));
   }
 
   const actions = el('div', 'card-actions');
-  if (!wish.received && !wish.grant) {
+  if (!wish.received && !wish.grant && !wish.hidden) {
     const grantBtn = el('button', 'btn btn-primary', 'Grant this wish');
     grantBtn.type = 'button';
     grantBtn.addEventListener('click', () => openGrant(wish.id));
@@ -431,14 +458,19 @@ function renderCard(wish) {
   if (!wish.received && wish.grant && canUndoGrant(wish)) {
     const undo = el('button', 'btn btn-ghost', isParentUnlocked() ? 'Undo grant' : 'Undo my grant');
     undo.type = 'button';
-    undo.addEventListener('click', () => undoGrant(wish.id));
+    undo.addEventListener('click', () => { undoGrant(wish.id); });
     actions.appendChild(undo);
   }
   if (isParentUnlocked()) {
     const receivedBtn = el('button', 'btn btn-ghost', wish.received ? 'Mark as not received' : 'Mark as received');
     receivedBtn.type = 'button';
-    receivedBtn.addEventListener('click', () => toggleReceived(wish.id));
+    receivedBtn.addEventListener('click', () => { toggleReceived(wish.id); });
     actions.appendChild(receivedBtn);
+
+    const hideBtn = el('button', 'btn btn-ghost', wish.hidden ? 'Show on board' : 'Hide');
+    hideBtn.type = 'button';
+    hideBtn.addEventListener('click', () => { toggleHidden(wish.id); });
+    actions.appendChild(hideBtn);
 
     const del = el('button', 'btn btn-danger', 'Delete');
     del.type = 'button';
@@ -462,11 +494,17 @@ function renderBoard() {
   } else {
     els.emptyState.hidden = true;
   }
-  const total = state.wishes.length;
-  const open = state.wishes.filter((w) => !w.received && !w.grant).length;
-  els.wishCount.textContent = total === 0
+  const visible = state.wishes.filter((w) => !w.hidden);
+  const total = visible.length;
+  const open = visible.filter((w) => !w.received && !w.grant).length;
+  const hiddenCount = state.wishes.filter((w) => w.hidden).length;
+  let label = total === 0
     ? 'No wishes yet'
     : total + (total === 1 ? ' wish' : ' wishes') + ' • ' + open + ' still open';
+  if (isParentUnlocked() && hiddenCount) {
+    label += ' • ' + hiddenCount + ' hidden';
+  }
+  els.wishCount.textContent = label;
 }
 
 function renderFooter() {
@@ -476,7 +514,7 @@ function renderFooter() {
   els.btnExport.hidden = !on;
   els.btnImport.hidden = !on;
   els.btnChangePin.hidden = !on;
-  els.btnParent.textContent = hasPin() ? 'Parent mode' : 'Set parent PIN';
+  els.btnParent.textContent = state.hasPin ? 'Parent mode' : 'Set parent PIN';
 }
 
 function updateCharCounts() {
@@ -487,7 +525,37 @@ function updateCharCounts() {
   });
 }
 
+function renderChrome() {
+  const shared = window.WishboardStore && WishboardStore.isShared();
+  if (els.tagline) {
+    els.tagline.textContent = shared
+      ? 'Kids pin a gift wish. Anyone can be a Secret Santa. Wishes and grants sync across every device on this shared board.'
+      : 'Kids pin a gift wish. Anyone can be a Secret Santa. Everything stays on this device until a shared board is connected.';
+  }
+  if (els.privacyNote) {
+    els.privacyNote.textContent = shared
+      ? 'Privacy first: only a first name or nickname is needed. Wishes sync on the shared board. Secret Santa names are stored separately and are hidden from the public view. Parents can see them after unlocking with the family PIN.'
+      : 'Privacy first: only a first name or nickname is needed. Until a shared board is connected, wishes stay in this browser on this device.';
+  }
+  if (els.parentHint) {
+    els.parentHint.textContent = shared
+      ? 'This PIN is shared for the whole family board. It is stored as a bcrypt hash in the database, never as plain text. It is a gentle lock, not strong security.'
+      : 'This PIN is a gentle lock so kids do not delete wishes or peek at Secret Santa names. It is stored only on this device, as a hash. It is not strong security.';
+  }
+  if (els.syncStatus) {
+    els.syncStatus.className = 'sync-status ' + (shared ? 'shared' : (state.syncError ? 'warn' : 'local'));
+    if (shared) {
+      els.syncStatus.textContent = 'Shared board is on. Wishes and Secret Santa grants appear on every device.';
+    } else if (state.syncError) {
+      els.syncStatus.textContent = 'Shared board could not be reached, so this browser is using device-only storage. ' + state.syncError;
+    } else {
+      els.syncStatus.textContent = 'Using this device only. Connect a free Supabase project to sync across phones and tablets.';
+    }
+  }
+}
+
 function render() {
+  renderChrome();
   renderAvatars();
   renderFilters();
   renderBoard();
@@ -495,25 +563,30 @@ function render() {
   updateCharCounts();
 }
 
-function persist() {
-  saveJson(STORAGE.wishes, state.wishes);
+async function refreshWishes() {
+  const token = isParentUnlocked() && window.WishboardStore ? WishboardStore.getParentToken() : null;
+  if (window.WishboardStore) {
+    state.wishes = await WishboardStore.loadWishes(token);
+    if (token && !WishboardStore.getParentToken()) {
+      state.parent = false;
+      state.parentToken = null;
+      sessionStorage.removeItem(SESSION_PARENT);
+    } else if (token) {
+      state.parentToken = WishboardStore.getParentToken();
+    }
+    state.hasPin = await WishboardStore.hasPin();
+    state.mode = WishboardStore.mode;
+  }
+  render();
 }
 
-function addWish(data) {
-  const wish = {
-    id: uid(),
-    name: data.name.trim(),
-    age: data.age === '' || data.age == null ? null : Number(data.age),
-    wish: data.wish.trim(),
-    why: (data.why || '').trim() || '',
-    avatar: AVATARS.includes(data.avatar) ? data.avatar : '🎄',
-    createdAt: new Date().toISOString(),
-    received: false,
-    receivedAt: null,
-    grant: null,
-  };
-  state.wishes.push(wish);
-  persist();
+function persist() {
+  if (window.WishboardStore) WishboardStore.saveLocal(state.wishes);
+  else saveJson(STORAGE.wishes, state.wishes);
+}
+
+async function addWish(data) {
+  const wish = await WishboardStore.addWish(data, state.wishes);
   return wish;
 }
 
@@ -522,7 +595,7 @@ function showFormError(msg) {
   els.formError.textContent = msg || '';
 }
 
-function onWishSubmit(event) {
+async function onWishSubmit(event) {
   event.preventDefault();
   const data = {
     name: els.kidName.value,
@@ -534,12 +607,16 @@ function onWishSubmit(event) {
   const err = validateWishFields(data);
   showFormError(err);
   if (err) return;
-  addWish(data);
-  els.wishForm.reset();
-  els.avatar.value = '🎄';
-  showFormError('');
-  state.filter = 'all';
-  render();
+  try {
+    await addWish(data);
+    els.wishForm.reset();
+    els.avatar.value = '🎄';
+    showFormError('');
+    state.filter = 'all';
+    await refreshWishes();
+  } catch (ex) {
+    showFormError(ex.message || 'That wish could not be saved. Please try again.');
+  }
 }
 
 function closeDialog(dialog) {
@@ -564,7 +641,7 @@ function openGrant(wishId) {
   els.granterName.focus();
 }
 
-function onGrantSubmit(event) {
+async function onGrantSubmit(event) {
   event.preventDefault();
   const wish = state.wishes.find((w) => w.id === state.pendingGrantId);
   if (!wish) return;
@@ -585,36 +662,87 @@ function onGrantSubmit(event) {
     els.grantError.textContent = 'Let us keep this wish list kind and festive. Please try different words.';
     return;
   }
-  const grantId = uid();
-  wish.grant = {
-    grantId,
-    grantedBy: granter,
-    note,
-    grantedAt: new Date().toISOString(),
-  };
-  rememberMyGrant(grantId);
-  persist();
-  closeDialog(els.grantDialog);
-  render();
+  try {
+    const token = await WishboardStore.grantWish(wish.id, granter, note);
+    if (!WishboardStore.isShared()) {
+      wish.grant = {
+        grantId: token,
+        grantedBy: granter,
+        note,
+        grantedAt: new Date().toISOString(),
+      };
+      persist();
+    }
+    closeDialog(els.grantDialog);
+    await refreshWishes();
+  } catch (ex) {
+    els.grantError.hidden = false;
+    els.grantError.textContent = ex.message || 'That grant could not be saved. Please try again.';
+  }
 }
 
-function undoGrant(wishId) {
+async function undoGrant(wishId) {
   const wish = state.wishes.find((w) => w.id === wishId);
   if (!wish || !wish.grant || !canUndoGrant(wish)) return;
-  forgetMyGrant(wish.grant.grantId);
-  wish.grant = null;
-  persist();
-  render();
+  try {
+    await WishboardStore.undoGrant(wishId, isParentUnlocked() ? WishboardStore.getParentToken() : null);
+    if (!WishboardStore.isShared()) {
+      wish.grant = null;
+      persist();
+    }
+    await refreshWishes();
+  } catch (ex) {
+    openConfirm({
+      title: 'Could not undo that grant',
+      lead: ex.message || 'Please try again.',
+      ok: 'OK',
+      action: () => {},
+    });
+  }
 }
 
-function toggleReceived(wishId) {
+async function toggleReceived(wishId) {
   if (!isParentUnlocked()) return;
   const wish = state.wishes.find((w) => w.id === wishId);
   if (!wish) return;
-  wish.received = !wish.received;
-  wish.receivedAt = wish.received ? new Date().toISOString() : null;
-  persist();
-  render();
+  try {
+    state.wishes = await WishboardStore.markReceived(
+      wishId,
+      !wish.received,
+      WishboardStore.getParentToken(),
+      state.wishes,
+    );
+    await refreshWishes();
+  } catch (ex) {
+    openConfirm({
+      title: 'Could not update that wish',
+      lead: ex.message || 'Please try again.',
+      ok: 'OK',
+      action: () => {},
+    });
+  }
+}
+
+async function toggleHidden(wishId) {
+  if (!isParentUnlocked()) return;
+  const wish = state.wishes.find((w) => w.id === wishId);
+  if (!wish) return;
+  try {
+    state.wishes = await WishboardStore.hideWish(
+      wishId,
+      !wish.hidden,
+      WishboardStore.getParentToken(),
+      state.wishes,
+    );
+    await refreshWishes();
+  } catch (ex) {
+    openConfirm({
+      title: 'Could not hide that wish',
+      lead: ex.message || 'Please try again.',
+      ok: 'OK',
+      action: () => {},
+    });
+  }
 }
 
 function requestDelete(wishId) {
@@ -625,10 +753,18 @@ function requestDelete(wishId) {
     title: 'Delete this wish?',
     lead: 'This will remove "' + wish.wish + '" for ' + wish.name + '. This cannot be undone, except by importing a backup.',
     ok: 'Yes, delete it',
-    action: () => {
-      state.wishes = state.wishes.filter((w) => w.id !== wishId);
-      persist();
-      render();
+    action: async () => {
+      try {
+        state.wishes = await WishboardStore.deleteWish(wishId, WishboardStore.getParentToken(), state.wishes);
+        await refreshWishes();
+      } catch (ex) {
+        openConfirm({
+          title: 'Could not delete that wish',
+          lead: ex.message || 'Please try again.',
+          ok: 'OK',
+          action: () => {},
+        });
+      }
     },
   });
 }
@@ -648,12 +784,11 @@ function openConfirm({ title, lead, ok, action }) {
 }
 
 function hasPin() {
-  return Boolean(loadJson(STORAGE.pin, null));
+  return Boolean(state.hasPin);
 }
 
 function openParentDialog(mode) {
   const changing = mode === 'change' && hasPin();
-  const setup = mode === 'setup' || !hasPin() || changing;
   els.parentForm.dataset.mode = changing ? 'change' : (hasPin() && mode !== 'setup' ? 'unlock' : 'setup');
   if (els.parentForm.dataset.mode === 'setup') {
     els.parentTitle.textContent = 'Set a parent PIN';
@@ -695,30 +830,26 @@ async function onParentSubmit(event) {
         els.parentError.textContent = 'The two PINs do not match.';
         return;
       }
-      const salt = crypto.getRandomValues(new Uint8Array(16));
-      const hash = await hashPin(pin, salt);
-      saveJson(STORAGE.pin, { salt: bufToHex(salt), hash, iter: 120000 });
-      setParentUnlocked(true);
+      if (mode === 'change') {
+        await WishboardStore.changePin(pin, WishboardStore.getParentToken());
+        await setParentUnlocked(true, WishboardStore.getParentToken());
+      } else {
+        const token = await WishboardStore.setPin(pin);
+        state.hasPin = true;
+        await setParentUnlocked(true, token);
+      }
       closeDialog(els.parentDialog);
+      await refreshWishes();
     } else {
-      const stored = loadJson(STORAGE.pin, null);
-      if (!stored) {
-        els.parentError.hidden = false;
-        els.parentError.textContent = 'No PIN is set yet.';
-        return;
-      }
-      const hash = await hashPin(pin, hexToBuf(stored.salt));
-      if (hash !== stored.hash) {
-        els.parentError.hidden = false;
-        els.parentError.textContent = 'That PIN is not correct.';
-        return;
-      }
-      setParentUnlocked(true);
+      const token = await WishboardStore.unlock(pin);
+      state.hasPin = true;
+      await setParentUnlocked(true, token);
       closeDialog(els.parentDialog);
+      await refreshWishes();
     }
   } catch (err) {
     els.parentError.hidden = false;
-    els.parentError.textContent = 'Something went wrong while checking the PIN. Please try again.';
+    els.parentError.textContent = err.message || 'Something went wrong while checking the PIN. Please try again.';
     console.warn(err);
   }
 }
@@ -771,7 +902,20 @@ function sanitizeImported(raw) {
   };
 }
 
-function mergeWishes(incoming) {
+async function mergeWishes(incoming) {
+  if (WishboardStore.isShared()) {
+    for (const raw of incoming) {
+      const wish = sanitizeImported(raw);
+      if (!wish) continue;
+      try {
+        await WishboardStore.addWish(wish, state.wishes, { bypassCooldown: true });
+      } catch (err) {
+        console.warn('Skipped an imported wish', err);
+      }
+    }
+    await refreshWishes();
+    return;
+  }
   const byId = new Map(state.wishes.map((w) => [w.id, w]));
   incoming.forEach((raw) => {
     const wish = sanitizeImported(raw);
@@ -790,7 +934,16 @@ function mergeWishes(incoming) {
   render();
 }
 
-function replaceWishes(incoming) {
+async function replaceWishes(incoming) {
+  if (WishboardStore.isShared()) {
+    openConfirm({
+      title: 'Replace is not available on the shared board',
+      lead: 'To keep family wishes safe, the shared board can only merge imported wishes. Use Hide or Delete in parent mode to tidy the board.',
+      ok: 'OK',
+      action: () => {},
+    });
+    return;
+  }
   state.wishes = incoming.map(sanitizeImported).filter(Boolean);
   persist();
   render();
@@ -907,6 +1060,10 @@ function cacheEls() {
   els.countMins = $('count-mins');
   els.countSecs = $('count-secs');
   els.countdownLabel = $('countdown-label');
+  els.tagline = $('tagline');
+  els.syncStatus = $('sync-status');
+  els.privacyNote = $('privacy-note');
+  els.parentHint = $('parent-hint');
   els.wishForm = $('wish-form');
   els.avatarPicker = $('avatar-picker');
   els.avatar = $('avatar');
@@ -985,7 +1142,7 @@ function bindEvents() {
     if (incoming) replaceWishes(incoming);
   });
   els.btnParent.addEventListener('click', () => openParentDialog(hasPin() ? 'unlock' : 'setup'));
-  els.btnLock.addEventListener('click', () => setParentUnlocked(false));
+  els.btnLock.addEventListener('click', () => { setParentUnlocked(false); });
   els.btnChangePin.addEventListener('click', () => openParentDialog('change'));
   els.btnExport.addEventListener('click', exportJson);
   els.btnImport.addEventListener('click', () => els.importFile.click());
@@ -1009,16 +1166,32 @@ function bindEvents() {
   });
 }
 
-function init() {
+async function init() {
   cacheEls();
-  state.wishes = loadJson(STORAGE.wishes, []);
-  if (!Array.isArray(state.wishes)) state.wishes = [];
-  state.parent = sessionStorage.getItem(SESSION_PARENT) === '1';
+  bindEvents();
   startLights();
   startSnow();
   tickCountdown();
   setInterval(tickCountdown, 1000);
-  bindEvents();
+  const started = window.WishboardStore
+    ? await WishboardStore.init()
+    : { mode: 'local', ready: true };
+  state.mode = started.mode;
+  state.syncReady = started.ready;
+  state.syncError = started.error || null;
+  const token = window.WishboardStore ? WishboardStore.getParentToken() : null;
+  if (token) {
+    state.parent = true;
+    state.parentToken = token;
+    sessionStorage.setItem(SESSION_PARENT, '1');
+  } else if (sessionStorage.getItem(SESSION_PARENT) === '1' && started.mode === 'local') {
+    state.parent = true;
+    state.parentToken = 'local';
+  }
+  await refreshWishes();
+  if (window.WishboardStore) {
+    WishboardStore.subscribe(() => { refreshWishes(); });
+  }
   render();
 }
 
@@ -1029,6 +1202,10 @@ window.Wishboard = {
   addWish,
   getState: () => state,
   STORAGE,
+  refreshWishes,
+  disableCooldowns() {
+    if (window.WishboardStore) WishboardStore.disableCooldowns();
+  },
 };
 
 document.addEventListener('DOMContentLoaded', init);

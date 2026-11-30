@@ -1,56 +1,75 @@
 # Christmas Wish Board
 
-A festive, kid-friendly place for children to pin Christmas gift wishes. It is a single-page site (HTML, CSS, and vanilla JavaScript) with no build step, no paid APIs, and no backend. Wishes are stored in the browser on the device you are using.
+A festive, kid-friendly place for children to pin Christmas gift wishes. It is a single-page site (HTML, CSS, and vanilla JavaScript) with no build step and no paid APIs.
 
 Live site (GitHub Pages): https://jominix.github.io/kids-xmas-wishes/
+
+Right now the live site still uses **this-device-only** storage (`localStorage`), because a shared backend has not been connected yet. The shared-storage code is already in the repo. Once a free Supabase project is added (steps below), wishes and Secret Santa grants will sync across every phone, tablet, and computer that opens the site.
 
 ## Features
 
 - Pin a wish with a first name or nickname only, an optional age, the gift, an optional festive icon, and an optional "why I want it".
 - Colourful note cards on a Christmas board, falling snow, twinkling lights, and a live countdown to Christmas in Australia/Sydney time.
-- Filter the board by child, still-open wishes, Secret Santa grants, or received gifts.
+- Filter the board by child, still-open wishes, Secret Santa grants, received gifts, or (in parent mode) hidden wishes.
 - Anyone can press **Grant this wish**, enter their name (or "Secret Santa") and an optional note, and leave a public badge that says "Being granted by a Secret Santa" so others do not double up.
-- The granter's name and note stay hidden on the kid view, and are visible only in parent mode, so the surprise is kept.
-- The granter (from the same browser) or a parent can undo a grant. Parents can also mark a wish as received, delete it, export or import the list, and change the PIN.
-- Parent mode is locked with a 4 to 8 digit PIN, stored as a salted PBKDF2 hash in `localStorage` (never as plain text).
-- Export and import the wish list as JSON, plus a print / share list view (print the page or copy it as text).
-- A basic language filter, and checks that discourage surnames, addresses, and school names.
-- Works on mobile, including Android phones, and works offline once the page has loaded (fonts from Google Fonts need a network on first visit).
-
-## Privacy
-
-This board is meant for a family, not a public internet noticeboard.
-
-- Ask for a first name or nickname only. The form warns kids not to enter a surname, address, or school, and it blocks some of those details.
-- Wishes live in `localStorage` on this browser and this device. Opening the GitHub Pages URL does not publish anyone's wishes. Other people who visit the site see their own empty (or their own) board.
-- There are no accounts, analytics, or server keys.
-- The parent PIN is a gentle lock so kids do not delete wishes or peek at Secret Santa names. It is not strong security. If you forget the PIN, parent tools stay locked unless you clear this site's data, which also clears wishes unless you already exported a backup.
-
-## Storage and the one-device limit
-
-Because everything is saved in `localStorage`, a wish (and a Secret Santa grant) only appears on the device and browser where it was entered. A grant made on the living-room tablet will not show up on a parent's phone by itself. That matters most for the Secret Santa feature, which only helps people avoid doubling up if they are looking at the same board.
-
-Use **Export JSON** in parent mode, then **Import JSON** on another device, if you need to move the list. The print / share view is handy for sending a snapshot to family.
-
-## Optional future step: shared multi-device posting
-
-This project does not include a backend, and you should not put API keys in the site.
-
-If you later want kids and Secret Santas to post from different phones onto one shared board, you could add a free-tier data store such as [Firebase](https://firebase.google.com/) Cloud Firestore or [Supabase](https://supabase.com/), then:
-
-1. Create a project on the free tier and a simple `wishes` collection or table (id, name, age, wish, why, avatar, timestamps, grant, received).
-2. Turn on security rules so the public can add a wish or update a grant, but only a parent (signed in, or holding a secret you do not put in the frontend) can delete wishes or read granter names.
-3. Keep granter names out of the public client read path, just as this local version hides them outside parent mode.
-4. Store any project keys in environment config or a small private admin tool, never hardcoded in this repo.
-
-Until that is added, treat export/import as the way to sync devices. Shared multi-device posting is especially useful for Secret Santa grants, because a grant only prevents a double-up if everyone is looking at the same live board.
+- The granter's name and note stay hidden on the kid view, and are visible only in parent mode, so the surprise is kept. On the shared board they are stored in a separate table with no public read access, not just hidden in the page.
+- The granter (from the same browser) or a parent can undo a grant. Parents can mark a wish as received, hide it from the public board, delete it, export or import the list, and change the PIN.
+- Parent mode is locked with a 4 to 8 digit PIN. On this device only, the PIN is stored as a salted PBKDF2 hash in `localStorage`. On the shared board, it is stored as a bcrypt hash in the database, and a short-lived session token is used after unlock.
+- Export and import the wish list as JSON, plus a print / share list view (print the page or copy it as text). On the shared board, import can merge wishes; replacing the whole board is disabled so a file cannot wipe the family list.
+- A basic language filter, first-name checks, length limits, and a short per-browser cooldown between posts. The shared board also has simple server-side rate limits.
+- Works on mobile, including Android phones. Device-only mode still works offline once the page has loaded (fonts from Google Fonts need a network on first visit). The shared board needs a network.
 
 ## How to use
 
 1. Open `index.html` in a browser, or visit the GitHub Pages URL.
 2. Kids fill in the Pin a wish form. First name or nickname only.
 3. Anyone who wants to give a gift taps **Grant this wish** and leaves a name or "Secret Santa". The card then shows the Secret Santa badge.
-4. A parent chooses **Set parent PIN** the first time, then **Parent mode** after that, to see granter names, mark gifts as received, delete wishes, or export the list.
+4. A parent chooses **Set parent PIN** the first time, then **Parent mode** after that, to see granter names, mark gifts as received, hide or delete wishes, or export the list.
+
+## Privacy
+
+This board is meant for a family, not a public internet noticeboard.
+
+- Ask for a first name or nickname only. The form warns kids not to enter a surname, address, or school, and it blocks some of those details.
+- Until a shared board is connected, wishes live in `localStorage` on this browser and this device. Opening the GitHub Pages URL does not publish anyone's wishes.
+- After a shared board is connected, wish text is stored in your Supabase project so it can appear on every device. Secret Santa names and notes are stored in a separate `grants` table. The public API and realtime feed only see that a wish "is granted", not who granted it. Parents read those names through a PIN-protected function.
+- The parent PIN is a gentle lock so kids do not delete wishes or peek at Secret Santa names. A 4 to 8 digit PIN is not strong security.
+- There are no analytics. The only optional public values in the site are a Supabase Project URL and the anon public key, which are designed to be public and are protected by Row Level Security. Never add the `service_role` key to this repo or to `config.js`.
+
+## Storage modes
+
+**This device only (current live default).** If `config.js` has empty Supabase values, the site automatically uses `localStorage`. A grant made on one phone will not show up on another unless you export and import the list.
+
+**Shared board (ready to switch on).** When `config.js` has a Project URL and anon key, the site uses Supabase with realtime updates. Kids and Secret Santas on different devices see the same board. If the config is missing or the shared board cannot be reached, the site falls back to this-device-only storage so the page keeps working.
+
+## Turn on the shared board (what Don needs to do)
+
+No Supabase or Firebase account is signed in on the project machine, and this work does not create one. To make the live site sync across devices, Don needs a free Supabase project and two public values.
+
+1. Open [https://supabase.com](https://supabase.com) and create a free account (email sign-up is fine).
+2. Click **New project**. Pick an organisation, a project name such as `kids-xmas-wishes`, a strong database password (keep this private, it is not used by the website), and a region close to Australia if you can (Singapore or Sydney if it is offered). Use the Free plan. Wait until the project finishes setting up.
+3. In the project, open **SQL Editor**, start a new query, paste the whole contents of [`supabase/schema.sql`](supabase/schema.sql), and press **Run**. This creates the tables, Row Level Security policies, and the parent-PIN functions.
+4. Open **Project Settings > API**. Copy the **Project URL** and the **anon public** key. Do not copy the `service_role` key, and do not send that key in chat or commit it.
+5. Send those two values, or paste them into `config.js` like this and push to `main`:
+
+```javascript
+window.WISHBOARD_CONFIG = {
+  supabaseUrl: 'https://YOUR_PROJECT.supabase.co',
+  supabaseAnonKey: 'YOUR_ANON_KEY',
+};
+```
+
+6. After GitHub Pages updates, open the live site on two devices (or two browsers). Pin a wish in one, grant it, and check that the other shows the new card and the "Being granted by a Secret Santa" badge. Then unlock parent mode and confirm the granter name appears only there.
+
+The first parent who uses **Set parent PIN** on the shared board sets the PIN for the whole family, on every device.
+
+## Abuse safeguards
+
+- Length limits on names, wishes, reasons, and notes, in the form and in the database.
+- The existing language filter, plus first-name checks that reject addresses, schools, and extra words.
+- A short per-browser cooldown (about 15 seconds between wishes, 8 seconds between grants).
+- On the shared board, extra server-side caps (for example a handful of wishes or grants every couple of minutes, and a daily ceiling) so a public URL is harder to flood.
+- Parents can hide a wish from the public board or delete it.
 
 ## Run locally
 
@@ -64,20 +83,15 @@ Then visit http://localhost:8080/
 
 ## Deploy on GitHub Pages
 
-This repo is set up to publish from the `main` branch root. After you push:
-
-```bash
-gh api repos/jominix/kids-xmas-wishes/pages -X POST -f "source[branch]=main" -f "source[path]=/"
-```
-
-The site is served at https://jominix.github.io/kids-xmas-wishes/
+This repo is set up to publish from the `main` branch root. The site is served at https://jominix.github.io/kids-xmas-wishes/
 
 ## Limitations
 
-- Wishes and Secret Santa grants stay on one device unless you export/import them, or later add a shared store.
+- Until a shared Supabase project is connected, wishes and Secret Santa grants stay on one device unless you export or import them.
+- The GitHub Pages URL is public. Once the shared board is on, anyone who finds the link can pin or grant a wish. The safeguards above help, and parents can hide or delete anything unwanted. This is still a family board, not a locked-down private network.
 - The language filter is basic and English-only. It can miss creative spellings and may occasionally be too strict.
-- Clearing site data, using a private window, or switching browsers will look like an empty board.
-- A determined child could still inspect browser storage. The PIN is a courtesy lock, not encryption of the wish list.
+- In device-only mode, clearing site data, using a private window, or switching browsers will look like an empty board.
+- A determined person could still inspect a public wish, or try to guess a short PIN. The PIN is a courtesy lock, not encryption.
 
 ## License
 
