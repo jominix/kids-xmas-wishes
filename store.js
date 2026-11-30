@@ -71,12 +71,22 @@
   }
 
   function rpcMessage(error) {
+    if (isSchemaMissing(error)) {
+      return 'The shared board database is not set up yet, so this browser is using device-only storage.';
+    }
     const raw = (error && (error.message || error.error_description || error.details)) || 'Something went wrong.';
     return String(raw)
       .replace(/^.*rpc/i, '')
       .replace(/^[A-Z]{1,5}\d+:\s*/, '')
       .replace(/^Error:\s*/i, '')
       .trim() || 'Something went wrong.';
+  }
+
+  function isSchemaMissing(error) {
+    if (!error) return false;
+    const code = String(error.code || '');
+    const msg = String(error.message || error.details || error.hint || '');
+    return code === 'PGRST202' || code === 'PGRST205' || /Could not find the (table|function) /i.test(msg);
   }
 
   function throwRpc(error) {
@@ -318,7 +328,7 @@
           console.warn('Shared board is not ready, using this device only.', err);
           mode = 'local';
           client = null;
-          return { mode, ready: false, error: err.message };
+          return { mode, ready: false, error: rpcMessage(err) };
         }
       }
       mode = 'local';

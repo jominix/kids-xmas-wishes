@@ -1,11 +1,9 @@
 /* Shared board settings.
-   Leave both values empty to keep wishes on this device only (localStorage).
-   After you create a free Supabase project and run supabase/schema.sql,
-   paste the Project URL and the anon public key here.
-   Never paste the service_role key. The anon key is public by design and
-   is protected by the Row Level Security policies in supabase/schema.sql.
+   The values below are the Project URL and the publishable (anon) key.
+   They are public by design and are protected by Row Level Security in
+   supabase/schema.sql. Never paste a service_role or sb_secret key here.
 */
 window.WISHBOARD_CONFIG = {
-  supabaseUrl: '',
-  supabaseAnonKey: '',
+  supabaseUrl: 'https://taxvjwiovibvdyfxbhqv.supabase.co',
+  supabaseAnonKey: 'sb_publishable_b7kjDujjlJJKJSbpUa0ICw_ygTHVPg0',
 };

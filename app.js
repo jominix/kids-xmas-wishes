@@ -547,7 +547,9 @@ function renderChrome() {
     if (shared) {
       els.syncStatus.textContent = 'Shared board is on. Wishes and Secret Santa grants appear on every device.';
     } else if (state.syncError) {
-      els.syncStatus.textContent = 'Shared board could not be reached, so this browser is using device-only storage. ' + state.syncError;
+      els.syncStatus.textContent = state.syncError.indexOf('device-only') !== -1
+        ? state.syncError
+        : 'Shared board could not be reached, so this browser is using device-only storage. ' + state.syncError;
     } else {
       els.syncStatus.textContent = 'Using this device only. Connect a free Supabase project to sync across phones and tablets.';
     }

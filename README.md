@@ -4,7 +4,7 @@ A festive, kid-friendly place for children to pin Christmas gift wishes. It is a
 
 Live site (GitHub Pages): https://jominix.github.io/kids-xmas-wishes/
 
-Right now the live site still uses **this-device-only** storage (`localStorage`), because a shared backend has not been connected yet. The shared-storage code is already in the repo. Once a free Supabase project is added (steps below), wishes and Secret Santa grants will sync across every phone, tablet, and computer that opens the site.
+A free Supabase project is connected in `config.js` (Project URL and publishable key only). The database schema has not been run yet, so the live site automatically falls back to **this-device-only** storage (`localStorage`) and stays usable. After `supabase/schema.sql` is run in the Supabase SQL Editor, wishes and Secret Santa grants will sync across every phone, tablet, and computer that opens the site.
 
 ## Features
 
