@@ -1,0 +1,11 @@
+{
+  "name": "kids-xmas-wishes",
+  "private": true,
+  "description": "Kid-friendly Christmas wish board",
+  "scripts": {
+    "test": "node --test tests/validation.test.js",
+    "test:sql": "bash tests/rpc.test.sh",
+    "test:ui": "node tests/ui-local.mjs",
+    "test:all": "npm test && npm run test:sql && npm run test:ui"
+  }
+}

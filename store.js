@@ -89,8 +89,26 @@
     return code === 'PGRST202' || code === 'PGRST205' || /Could not find the (table|function) /i.test(msg);
   }
 
+  function isMissingFunction(error, name) {
+    if (!error) return false;
+    const code = String(error.code || '');
+    const msg = String(error.message || error.details || error.hint || '');
+    const missing = code === 'PGRST202' || /Could not find the function /i.test(msg);
+    if (!missing) return false;
+    if (!name) return true;
+    return msg.toLowerCase().indexOf(String(name).toLowerCase()) !== -1;
+  }
+
+  function needsMigration(error) {
+    return isMissingFunction(error, 'parent_update_wish')
+      || isMissingFunction(error, 'parent_clear_wishes');
+  }
+
   function throwRpc(error) {
-    const err = new Error(rpcMessage(error));
+    const message = needsMigration(error)
+      ? 'Ask the grown-up to run the update in Supabase'
+      : rpcMessage(error);
+    const err = new Error(message);
     err.cause = error;
     throw err;
   }
@@ -270,6 +288,21 @@
     async markReceived(wishId, received, parentToken) {
       await this.rpc('parent_mark_received', { p_token: parentToken, p_wish_id: wishId, p_received: received });
     },
+    async updateWish(wishId, data, parentToken) {
+      const row = await this.rpc('parent_update_wish', {
+        p_token: parentToken,
+        p_wish_id: wishId,
+        p_name: data.name.trim(),
+        p_age: data.age === '' || data.age == null ? null : Number(data.age),
+        p_wish: data.wish.trim(),
+        p_why: (data.why || '').trim() || '',
+        p_avatar: data.avatar,
+      });
+      return normalizeWish(row);
+    },
+    async clearWishes(parentToken) {
+      await this.rpc('parent_clear_wishes', { p_token: parentToken });
+    },
     async hasPin() {
       return Boolean(await this.rpc('has_parent_pin', {}));
     },
@@ -382,7 +415,7 @@
         await sharedApi.deleteWish(wishId, parentToken);
         return existing.filter((w) => w.id !== wishId);
       }
-      const next = existing.filter((w) => w.id !== wishId);
+      const next = global.WishboardOps.deleteWishFromList(existing, wishId);
       await localApi.saveWishes(next);
       return next;
     },
@@ -392,6 +425,25 @@
         return existing.map((w) => (w.id === wishId ? Object.assign({}, w, { hidden }) : w));
       }
       const next = existing.map((w) => (w.id === wishId ? Object.assign({}, w, { hidden }) : w));
+      await localApi.saveWishes(next);
+      return next;
+    },
+    async updateWish(wishId, data, parentToken, existing) {
+      const ops = global.WishboardOps;
+      if (mode === 'shared') {
+        const updated = await sharedApi.updateWish(wishId, data, parentToken);
+        return existing.map((w) => (w.id === wishId ? Object.assign({}, w, updated) : w));
+      }
+      const next = ops.updateWishInList(existing, wishId, data);
+      await localApi.saveWishes(next);
+      return next;
+    },
+    async clearWishes(parentToken) {
+      if (mode === 'shared') {
+        await sharedApi.clearWishes(parentToken);
+        return [];
+      }
+      const next = global.WishboardOps.clearWishList();
       await localApi.saveWishes(next);
       return next;
     },

@@ -191,27 +191,28 @@ as $$
   order by w.created_at desc;
 $$;
 
-create or replace function public.add_wish(
+create or replace function public._prepare_wish(
   p_name text,
   p_age integer,
   p_wish text,
   p_why text,
-  p_avatar text
+  p_avatar text,
+  out v_name text,
+  out v_age integer,
+  out v_wish text,
+  out v_why text,
+  out v_avatar text
 )
-returns public.wishes
 language plpgsql
-security definer
-set search_path = public
+immutable
+set search_path = ''
 as $$
-declare
-  v_row public.wishes;
-  v_name text := trim(p_name);
-  v_wish text := trim(p_wish);
-  v_why text := coalesce(trim(p_why), '');
-  v_avatar text := coalesce(p_avatar, '🎄');
 begin
-  perform public._assert_rate('wish', 8, interval '2 minutes', 'The board is a little busy. Please wait a minute and try again.');
-  perform public._assert_rate('wish', 80, interval '1 day', 'This board has had a lot of wishes today. Please try again tomorrow, or ask a parent to tidy the board.');
+  v_name := trim(p_name);
+  v_wish := trim(p_wish);
+  v_why := coalesce(trim(p_why), '');
+  v_avatar := coalesce(p_avatar, '🎄');
+  v_age := p_age;
 
   if v_name is null or char_length(v_name) < 1 then
     raise exception 'Please add a first name or nickname.';
@@ -240,9 +241,38 @@ begin
   if v_avatar <> all (public._allowed_avatars()) then
     v_avatar := '🎄';
   end if;
+end;
+$$;
+
+create or replace function public.add_wish(
+  p_name text,
+  p_age integer,
+  p_wish text,
+  p_why text,
+  p_avatar text
+)
+returns public.wishes
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.wishes;
+  v_name text;
+  v_age integer;
+  v_wish text;
+  v_why text;
+  v_avatar text;
+begin
+  perform public._assert_rate('wish', 8, interval '2 minutes', 'The board is a little busy. Please wait a minute and try again.');
+  perform public._assert_rate('wish', 80, interval '1 day', 'This board has had a lot of wishes today. Please try again tomorrow, or ask a parent to tidy the board.');
+
+  select p.v_name, p.v_age, p.v_wish, p.v_why, p.v_avatar
+    into v_name, v_age, v_wish, v_why, v_avatar
+  from public._prepare_wish(p_name, p_age, p_wish, p_why, p_avatar) p;
 
   insert into public.wishes (name, age, wish, why, avatar)
-  values (v_name, p_age, v_wish, v_why, v_avatar)
+  values (v_name, v_age, v_wish, v_why, v_avatar)
   returning * into v_row;
 
   perform public._log_action('wish');
@@ -454,14 +484,76 @@ create or replace function public.parent_delete_wish(p_token uuid, p_wish_id uui
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   perform public._require_parent(p_token);
-  delete from public.wishes where id = p_wish_id;
-  if not found then
+  if not exists (select 1 from public.wishes where id = p_wish_id) then
     raise exception 'That wish could not be found.';
   end if;
+  delete from public.grants where wish_id = p_wish_id;
+  delete from public.wishes where id = p_wish_id;
+end;
+$$;
+
+create or replace function public.parent_update_wish(
+  p_token uuid,
+  p_wish_id uuid,
+  p_name text,
+  p_age integer,
+  p_wish text,
+  p_why text,
+  p_avatar text
+)
+returns public.wishes
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_row public.wishes;
+  v_name text;
+  v_age integer;
+  v_wish text;
+  v_why text;
+  v_avatar text;
+begin
+  perform public._require_parent(p_token);
+  if not exists (select 1 from public.wishes where id = p_wish_id) then
+    raise exception 'That wish could not be found.';
+  end if;
+
+  select p.v_name, p.v_age, p.v_wish, p.v_why, p.v_avatar
+    into v_name, v_age, v_wish, v_why, v_avatar
+  from public._prepare_wish(p_name, p_age, p_wish, p_why, p_avatar) p;
+
+  update public.wishes
+     set name = v_name,
+         age = v_age,
+         wish = v_wish,
+         why = v_why,
+         avatar = v_avatar
+   where id = p_wish_id
+  returning * into v_row;
+
+  return v_row;
+end;
+$$;
+
+create or replace function public.parent_clear_wishes(p_token uuid)
+returns integer
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_count integer;
+begin
+  perform public._require_parent(p_token);
+  delete from public.grants;
+  delete from public.wishes;
+  get diagnostics v_count = row_count;
+  return v_count;
 end;
 $$;
 
@@ -513,6 +605,7 @@ begin
 end;
 $$;
 
+revoke all on function public._prepare_wish(text, integer, text, text, text) from public;
 revoke all on function public._allowed_avatars() from public;
 revoke all on function public._purge_old_logs() from public;
 revoke all on function public._assert_rate(text, integer, interval, text) from public;
@@ -530,6 +623,8 @@ grant execute on function public.unlock_parent(text) to anon, authenticated;
 grant execute on function public.change_parent_pin(uuid, text) to anon, authenticated;
 grant execute on function public.parent_board(uuid) to anon, authenticated;
 grant execute on function public.parent_delete_wish(uuid, uuid) to anon, authenticated;
+grant execute on function public.parent_update_wish(uuid, uuid, text, integer, text, text, text) to anon, authenticated;
+grant execute on function public.parent_clear_wishes(uuid) to anon, authenticated;
 grant execute on function public.parent_hide_wish(uuid, uuid, boolean) to anon, authenticated;
 grant execute on function public.parent_mark_received(uuid, uuid, boolean) to anon, authenticated;
 grant execute on function public.parent_undo_grant(uuid, uuid) to anon, authenticated;

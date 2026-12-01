@@ -8,26 +8,12 @@ const STORAGE = {
 
 const SESSION_PARENT = 'xmas-wishboard-parent-session-v1';
 
-const LIMITS = {
-  nameMax: 20,
-  wishMax: 140,
-  whyMax: 220,
-  ageMin: 1,
-  ageMax: 17,
-  noteMax: 160,
-  granterMax: 30,
-  pinMin: 4,
-  pinMax: 8,
-};
-
-const AVATARS = ['🎄', '🎁', '⭐', '❄️', '🎅', '🦌', '⛄', '🔔', '🍪', '🧸', '🦄', '🦊', '🐧', '🐻', '🎀', '🌟', '🍭', '🕊️'];
-
-const NAME_BLOCKS = [
-  'street', 'st.', 'road', 'rd.', 'avenue', 'ave.', 'ave ', 'school', 'college',
-  'address', 'suburb', 'postcode', 'zip', 'phone', 'email', 'http', 'www', '@',
-];
-
-const PROFANITY = atob('YXJzZSxhc3Nob2xlLGJhc3RhcmQsYml0Y2gsYm9sbG9ja3MsYnVsbHNoaXQsY3JhcCxjdW50LGRhbW4sZGljayxkaWNraGVhZCxmYWcsZmFnZ290LGZ1Y2ssZnVja2VyLGZ1Y2tpbmcsZ29kZGFtbixtb3RoZXJmdWNrZXIsbmlnZ2VyLG5pZ2dhLHBpc3MscHVzc3ksc2hpdCxzaGl0dHksc2x1dCx0d2F0LHdhbmssd2Fua2VyLHdob3Jl').split(',');
+const Validation = window.WishboardValidation;
+const LIMITS = Validation.LIMITS;
+const AVATARS = Validation.AVATARS;
+const validateName = Validation.validateName;
+const validateWishFields = Validation.validateWishFields;
+const findProfanity = Validation.findProfanity;
 
 const state = {
   wishes: [],
@@ -94,74 +80,6 @@ async function hashPin(pin, saltBuf) {
     256,
   );
   return bufToHex(bits);
-}
-
-function escapeRegExp(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function normalizeForFilter(text) {
-  return String(text || '')
-    .toLowerCase()
-    .replace(/[@0]/g, 'o')
-    .replace(/[1!]/g, 'i')
-    .replace(/[$5]/g, 's')
-    .replace(/3/g, 'e')
-    .replace(/7/g, 't')
-    .replace(/[^a-z0-9\s']/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function findProfanity(text) {
-  const norm = normalizeForFilter(text);
-  if (!norm) return null;
-  for (const word of PROFANITY) {
-    const re = new RegExp('(?:^|\\s)' + escapeRegExp(word) + '(?:s|es|ed|ing)?(?:$|\\s)', 'i');
-    if (re.test(norm)) return word;
-  }
-  return null;
-}
-
-function hasBlockedNameContent(name) {
-  const lower = name.toLowerCase();
-  return NAME_BLOCKS.some((bit) => lower.includes(bit));
-}
-
-function validateName(name) {
-  const trimmed = name.trim();
-  if (!trimmed) return 'Please add a first name or nickname.';
-  if (trimmed.length > LIMITS.nameMax) return 'Please keep the name to ' + LIMITS.nameMax + ' characters.';
-  if (!/^[A-Za-z][A-Za-z\s'\-]*$/.test(trimmed)) {
-    return 'Please use letters only in the name, with an optional hyphen or apostrophe.';
-  }
-  const words = trimmed.split(/\s+/);
-  if (words.length > 2) {
-    return 'Please use a first name or nickname only, not a full name.';
-  }
-  if (hasBlockedNameContent(trimmed)) {
-    return 'Please do not enter a surname, address, school, or contact details.';
-  }
-  return null;
-}
-
-function validateWishFields({ name, age, wish, why }) {
-  const nameErr = validateName(name);
-  if (nameErr) return nameErr;
-  if (age !== '' && age != null) {
-    const n = Number(age);
-    if (!Number.isInteger(n) || n < LIMITS.ageMin || n > LIMITS.ageMax) {
-      return 'Age, if you add one, should be a number from ' + LIMITS.ageMin + ' to ' + LIMITS.ageMax + '.';
-    }
-  }
-  const wishText = (wish || '').trim();
-  if (!wishText) return 'Please write the gift you wish for.';
-  if (wishText.length > LIMITS.wishMax) return 'Please shorten the wish a little.';
-  const whyText = (why || '').trim();
-  if (whyText.length > LIMITS.whyMax) return 'Please shorten the reason a little.';
-  const bad = findProfanity([name, wishText, whyText].join(' '));
-  if (bad) return 'Let us keep this wish list kind and festive. Please try different words.';
-  return null;
 }
 
 function getSydneyParts(date) {
@@ -366,8 +284,8 @@ function el(tag, className, children) {
   return node;
 }
 
-function renderAvatars() {
-  const picker = els.avatarPicker;
+function fillAvatarPicker(picker, input) {
+  if (!picker || !input) return;
   picker.replaceChildren();
   AVATARS.forEach((icon) => {
     const btn = document.createElement('button');
@@ -375,13 +293,17 @@ function renderAvatars() {
     btn.className = 'avatar-btn';
     btn.textContent = icon;
     btn.setAttribute('aria-label', 'Choose icon ' + icon);
-    btn.setAttribute('aria-pressed', String(els.avatar.value === icon));
+    btn.setAttribute('aria-pressed', String(input.value === icon));
     btn.addEventListener('click', () => {
-      els.avatar.value = icon;
-      renderAvatars();
+      input.value = icon;
+      fillAvatarPicker(picker, input);
     });
     picker.appendChild(btn);
   });
+}
+
+function renderAvatars() {
+  fillAvatarPicker(els.avatarPicker, els.avatar);
 }
 
 function renderFilters() {
@@ -467,6 +389,11 @@ function renderCard(wish) {
     receivedBtn.addEventListener('click', () => { toggleReceived(wish.id); });
     actions.appendChild(receivedBtn);
 
+    const editBtn = el('button', 'btn btn-ghost', 'Edit');
+    editBtn.type = 'button';
+    editBtn.addEventListener('click', () => openEdit(wish.id));
+    actions.appendChild(editBtn);
+
     const hideBtn = el('button', 'btn btn-ghost', wish.hidden ? 'Show on board' : 'Hide');
     hideBtn.type = 'button';
     hideBtn.addEventListener('click', () => { toggleHidden(wish.id); });
@@ -514,6 +441,7 @@ function renderFooter() {
   els.btnExport.hidden = !on;
   els.btnImport.hidden = !on;
   els.btnChangePin.hidden = !on;
+  if (els.btnClearAll) els.btnClearAll.hidden = !on;
   els.btnParent.textContent = state.hasPin ? 'Parent mode' : 'Set parent PIN';
 }
 
@@ -771,18 +699,119 @@ function requestDelete(wishId) {
   });
 }
 
+function openEdit(wishId) {
+  const wish = state.wishes.find((w) => w.id === wishId);
+  if (!wish || !isParentUnlocked()) return;
+  els.editForm.dataset.wishId = wish.id;
+  els.editName.value = wish.name || '';
+  els.editAge.value = wish.age == null ? '' : String(wish.age);
+  els.editWish.value = wish.wish || '';
+  els.editWhy.value = wish.why || '';
+  els.editAvatar.value = AVATARS.includes(wish.avatar) ? wish.avatar : '🎄';
+  els.editError.hidden = true;
+  els.editError.textContent = '';
+  fillAvatarPicker(els.editAvatarPicker, els.editAvatar);
+  updateCharCounts();
+  openDialog(els.editDialog);
+  els.editName.focus();
+}
+
+function editFormData() {
+  return {
+    name: els.editName.value,
+    age: els.editAge.value,
+    wish: els.editWish.value,
+    why: els.editWhy.value,
+    avatar: els.editAvatar.value,
+  };
+}
+
+async function onEditSubmit(event) {
+  event.preventDefault();
+  const wishId = els.editForm.dataset.wishId;
+  const data = editFormData();
+  const err = validateWishFields(data);
+  els.editError.hidden = !err;
+  els.editError.textContent = err || '';
+  if (err) return;
+  try {
+    state.wishes = await WishboardStore.updateWish(
+      wishId,
+      data,
+      WishboardStore.getParentToken(),
+      state.wishes,
+    );
+    closeDialog(els.editDialog);
+    await refreshWishes();
+  } catch (ex) {
+    els.editError.hidden = false;
+    els.editError.textContent = ex.message || 'That wish could not be updated. Please try again.';
+  }
+}
+
+function requestClearAll() {
+  if (!isParentUnlocked()) return;
+  openConfirm({
+    title: 'Clear the whole wish list?',
+    lead: 'This will delete every wish on the board, including hidden ones and Secret Santa notes. This cannot be undone, except by importing a backup.',
+    ok: 'Yes, continue',
+    action: () => {
+      openConfirm({
+        title: 'Type CLEAR to confirm',
+        lead: 'If you are sure you want to delete every wish, type CLEAR below.',
+        ok: 'Delete every wish',
+        typeToConfirm: 'CLEAR',
+        action: async () => {
+          try {
+            state.wishes = await WishboardStore.clearWishes(WishboardStore.getParentToken());
+            await refreshWishes();
+          } catch (ex) {
+            openConfirm({
+              title: 'Could not clear the wish list',
+              lead: ex.message || 'Please try again.',
+              ok: 'OK',
+              action: () => {},
+            });
+          }
+        },
+      });
+    },
+  });
+}
+
 function hideReplaceButton() {
   if (els.confirmReplace) els.confirmReplace.hidden = true;
   state.importIncoming = null;
 }
 
-function openConfirm({ title, lead, ok, action }) {
+function resetConfirmType() {
+  state.confirmPhrase = '';
+  if (els.confirmTypeWrap) els.confirmTypeWrap.hidden = true;
+  if (els.confirmType) {
+    els.confirmType.value = '';
+    els.confirmType.required = false;
+  }
+  if (els.confirmTypeError) {
+    els.confirmTypeError.hidden = true;
+    els.confirmTypeError.textContent = '';
+  }
+}
+
+function openConfirm({ title, lead, ok, action, typeToConfirm }) {
   hideReplaceButton();
+  resetConfirmType();
   state.confirmAction = action;
+  state.confirmPhrase = typeToConfirm || '';
   els.confirmTitle.textContent = title;
   els.confirmLead.textContent = lead;
   els.confirmOk.textContent = ok || 'Yes, continue';
+  if (typeToConfirm && els.confirmTypeWrap) {
+    els.confirmTypeWrap.hidden = false;
+    els.confirmType.required = true;
+    els.confirmType.placeholder = typeToConfirm;
+  }
   openDialog(els.confirmDialog);
+  if (typeToConfirm && els.confirmType) els.confirmType.focus();
 }
 
 function hasPin() {
@@ -794,7 +823,7 @@ function openParentDialog(mode) {
   els.parentForm.dataset.mode = changing ? 'change' : (hasPin() && mode !== 'setup' ? 'unlock' : 'setup');
   if (els.parentForm.dataset.mode === 'setup') {
     els.parentTitle.textContent = 'Set a parent PIN';
-    els.parentLead.textContent = 'Choose a 4 to 8 digit PIN. You will need it to delete wishes, mark them as received, export the list, or see Secret Santa names.';
+    els.parentLead.textContent = 'Choose a 4 to 8 digit PIN. You will need it to edit or delete wishes, mark them as received, export the list, or see Secret Santa names.';
     els.pinConfirmWrap.hidden = false;
     els.parentPinConfirm.required = true;
   } else if (els.parentForm.dataset.mode === 'change') {
@@ -1084,7 +1113,21 @@ function cacheEls() {
   els.btnImport = $('btn-import');
   els.btnPrint = $('btn-print');
   els.btnChangePin = $('btn-change-pin');
+  els.btnClearAll = $('btn-clear-all');
   els.importFile = $('import-file');
+  els.editDialog = $('edit-dialog');
+  els.editForm = $('edit-form');
+  els.editAvatarPicker = $('edit-avatar-picker');
+  els.editAvatar = $('edit-avatar');
+  els.editName = $('edit-kid-name');
+  els.editAge = $('edit-kid-age');
+  els.editWish = $('edit-wish-text');
+  els.editWhy = $('edit-wish-why');
+  els.editError = $('edit-error');
+  els.editCancel = $('edit-cancel');
+  els.confirmTypeWrap = $('confirm-type-wrap');
+  els.confirmType = $('confirm-type');
+  els.confirmTypeError = $('confirm-type-error');
   els.grantDialog = $('grant-dialog');
   els.grantForm = $('grant-form');
   els.grantWishPreview = $('grant-wish-preview');
@@ -1125,15 +1168,27 @@ function bindEvents() {
   els.parentCancel.addEventListener('click', () => closeDialog(els.parentDialog));
   els.confirmForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (state.confirmPhrase) {
+      const typed = String((els.confirmType && els.confirmType.value) || '').trim().toUpperCase();
+      if (typed !== state.confirmPhrase.toUpperCase()) {
+        if (els.confirmTypeError) {
+          els.confirmTypeError.hidden = false;
+          els.confirmTypeError.textContent = 'Please type ' + state.confirmPhrase + ' to confirm.';
+        }
+        return;
+      }
+    }
     const action = state.confirmAction;
     state.confirmAction = null;
     closeDialog(els.confirmDialog);
     hideReplaceButton();
+    resetConfirmType();
     if (typeof action === 'function') action();
   });
   els.confirmCancel.addEventListener('click', () => {
     state.confirmAction = null;
     hideReplaceButton();
+    resetConfirmType();
     closeDialog(els.confirmDialog);
   });
   els.confirmReplace.addEventListener('click', () => {
@@ -1153,6 +1208,13 @@ function bindEvents() {
     els.importFile.value = '';
     if (file) importWithChoice(file);
   });
+  if (els.btnClearAll) els.btnClearAll.addEventListener('click', requestClearAll);
+  if (els.editForm) {
+    els.editForm.addEventListener('submit', onEditSubmit);
+    els.editWish.addEventListener('input', updateCharCounts);
+    els.editWhy.addEventListener('input', updateCharCounts);
+  }
+  if (els.editCancel) els.editCancel.addEventListener('click', () => closeDialog(els.editDialog));
   els.btnPrint.addEventListener('click', openPrint);
   els.printClose.addEventListener('click', () => closeDialog(els.printDialog));
   els.printGo.addEventListener('click', () => window.print());
@@ -1205,6 +1267,8 @@ window.Wishboard = {
   getState: () => state,
   STORAGE,
   refreshWishes,
+  openEdit,
+  requestClearAll,
   disableCooldowns() {
     if (window.WishboardStore) WishboardStore.disableCooldowns();
   },

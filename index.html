@@ -90,6 +90,7 @@
         <button type="button" id="btn-import" class="btn btn-ghost" hidden>Import JSON</button>
         <button type="button" id="btn-print" class="btn btn-ghost">Print / share list</button>
         <button type="button" id="btn-change-pin" class="btn btn-ghost" hidden>Change PIN</button>
+        <button type="button" id="btn-clear-all" class="btn btn-danger" hidden>Clear all wishes</button>
       </div>
       <input type="file" id="import-file" accept="application/json,.json" hidden>
       <p class="privacy-note" id="privacy-note">Privacy first: only a first name or nickname is needed. Until a shared board is connected, wishes stay in this browser on this device.</p>
@@ -142,10 +143,52 @@
     <form id="confirm-form" method="dialog">
       <h2 id="confirm-title">Are you sure?</h2>
       <p id="confirm-lead" class="modal-lead"></p>
+      <label class="field" id="confirm-type-wrap" hidden>
+        <span>Type CLEAR to confirm</span>
+        <input id="confirm-type" type="text" autocomplete="off" placeholder="CLEAR">
+      </label>
+      <p id="confirm-type-error" class="form-error" hidden role="alert"></p>
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="confirm-cancel">Cancel</button>
         <button type="submit" class="btn btn-danger" id="confirm-ok">Yes, continue</button>
         <button type="button" class="btn btn-danger" id="confirm-replace" hidden>Replace board</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="edit-dialog" class="modal">
+    <form id="edit-form" method="dialog">
+      <h2>Edit this wish</h2>
+      <p class="modal-lead">Change the details of this wish. The same name and wording rules still apply.</p>
+      <fieldset class="avatar-field">
+        <legend>Pick a festive icon</legend>
+        <div id="edit-avatar-picker" class="avatar-picker"></div>
+        <input type="hidden" id="edit-avatar" name="avatar" value="🎄">
+      </fieldset>
+      <div class="field-row">
+        <label class="field grow">
+          <span>First name or nickname</span>
+          <input id="edit-kid-name" name="name" type="text" maxlength="20" autocomplete="off" required placeholder="Your first name">
+        </label>
+        <label class="field age-field">
+          <span>Age <em>(optional)</em></span>
+          <input id="edit-kid-age" name="age" type="number" inputmode="numeric" min="1" max="17" placeholder="7">
+        </label>
+      </div>
+      <label class="field">
+        <span>What gift do you wish for?</span>
+        <input id="edit-wish-text" name="wish" type="text" maxlength="140" required placeholder="What would you like?">
+        <small class="char-count" data-for="edit-wish-text" data-max="140"></small>
+      </label>
+      <label class="field">
+        <span>Why do you want it? <em>(optional)</em></span>
+        <textarea id="edit-wish-why" name="why" maxlength="220" rows="2" placeholder="Tell us why it would be special"></textarea>
+        <small class="char-count" data-for="edit-wish-why" data-max="220"></small>
+      </label>
+      <p id="edit-error" class="form-error" hidden role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="edit-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save changes</button>
       </div>
     </form>
   </dialog>
@@ -164,6 +207,8 @@
 
   <script src="config.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+  <script src="validation.js"></script>
+  <script src="board-ops.js"></script>
   <script src="store.js"></script>
   <script src="app.js"></script>
 </body>

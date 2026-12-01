@@ -566,6 +566,12 @@ textarea:focus {
   background: rgba(255, 255, 255, 0.06);
 }
 
+.site-footer .btn-danger {
+  background: #8e2428;
+  color: #fff;
+  border-color: #f3c1c3;
+}
+
 .privacy-note {
   color: #d5e2da;
   margin: 16px 0 0;
@@ -701,7 +707,7 @@ textarea:focus {
   }
 
   #snow, .sky-glow, .string-lights, .hero, .composer, .board-section, .site-footer,
-  #grant-dialog, #parent-dialog, #confirm-dialog, .print-toolbar {
+  #grant-dialog, #parent-dialog, #confirm-dialog, #edit-dialog, .print-toolbar {
     display: none !important;
   }
 
