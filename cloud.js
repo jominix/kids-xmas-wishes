@@ -31,6 +31,9 @@
     if (/JWT expired|invalid jwt/i.test(msg)) {
       return 'Your sign-in has expired. Please sign in again.';
     }
+    if (/not authorised/i.test(msg)) {
+      return 'You are not authorised to view this page.';
+    }
     if (/permission denied/i.test(msg)) {
       return 'You do not have access to do that on this board.';
     }
@@ -84,6 +87,26 @@
       p_age: data.age === '' || data.age == null ? null : Number(data.age),
       p_why: String(data.why || '').trim(),
       p_avatar: data.avatar || '🎄',
+    };
+  }
+
+  // Maps the dashboard's filter state to admin_wishes arguments.
+  function adminWishArgs(f) {
+    const filters = f || {};
+    const text = String(filters.search || '').trim();
+    let hidden = null;
+    if (filters.hidden === 'hidden') hidden = true;
+    if (filters.hidden === 'visible') hidden = false;
+    return {
+      p_limit: filters.limit || 50,
+      p_offset: filters.offset || 0,
+      p_search: text || null,
+      p_board: filters.board || null,
+      p_status: filters.status || null,
+      p_community: filters.community || null,
+      p_hidden: hidden,
+      p_reported: filters.reportedOnly ? true : null,
+      p_show_givers: Boolean(filters.showGivers),
     };
   }
 
@@ -242,6 +265,32 @@
         return (res && res.message) || 'Thanks for letting us know.';
       },
 
+      // ---------- owner dashboard (005) ----------
+      async isAdmin() {
+        return Boolean(await rpc('is_app_admin'));
+      },
+      async adminStats() {
+        return rpc('admin_stats');
+      },
+      async adminBoards(limit, offset, search) {
+        const rows = (await rpc('admin_boards', {
+          p_limit: limit || 50,
+          p_offset: offset || 0,
+          p_search: String(search || '').trim() || null,
+        })) || [];
+        return { rows, total: rows.length ? Number(rows[0].total_count) : 0 };
+      },
+      async adminWishes(filters) {
+        const rows = (await rpc('admin_wishes', adminWishArgs(filters))) || [];
+        return { rows, total: rows.length ? Number(rows[0].total_count) : 0 };
+      },
+      async adminSetHidden(wishId, hidden) {
+        await rpc('admin_set_wish_hidden', { p_wish: wishId, p_hidden: hidden });
+      },
+      async adminClearReports(wishId) {
+        await rpc('admin_clear_reports', { p_wish: wishId });
+      },
+
       // ---------- realtime ----------
       subscribe(boardId, onChange) {
         let timer = null;
@@ -267,6 +316,7 @@
     errorMessage,
     isMissingFunction,
     normalizeBoardWish,
+    adminWishArgs,
   };
   if (typeof module === 'object' && module.exports) module.exports = exported;
   root.WishboardCloud = exported;

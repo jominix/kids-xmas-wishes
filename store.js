@@ -23,6 +23,7 @@
   let board = null;
   let unsubscribeFn = null;
   let cloudAvailable = false;
+  let isAdmin = false;
 
   function loadJson(key, fallback) {
     try {
@@ -234,6 +235,9 @@
     get cloudAvailable() {
       return cloudAvailable;
     },
+    get isAdmin() {
+      return isAdmin;
+    },
     isShared() {
       return mode === 'cloud' || mode === 'legacy';
     },
@@ -300,6 +304,15 @@
       if (!cloud) return;
       user = await cloud.getUser();
       boards = user ? await cloud.myBoards() : [];
+      isAdmin = false;
+      if (user && !cloud.isAnonymous(user)) {
+        // Only used to show a link. The server checks again on every call.
+        try {
+          isAdmin = await cloud.isAdmin();
+        } catch (err) {
+          isAdmin = false;
+        }
+      }
       this.selectBoard(pickBoard(boards, preferredBoardId));
     },
 
@@ -317,6 +330,7 @@
       if (cloud) await cloud.signOut();
       user = null;
       boards = [];
+      isAdmin = false;
       localStorage.removeItem(BOARD_KEY);
     },
 

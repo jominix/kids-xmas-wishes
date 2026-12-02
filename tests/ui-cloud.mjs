@@ -56,6 +56,15 @@ function run004() {
   return last.split('|')[1];
 }
 
+function run005() {
+  const out = mustPsql(['-At', '-f', join(root, 'supabase/migrations/005_owner_dashboard.sql')]);
+  return out.trim().split('\n').pop();
+}
+
+function scalar(sql) {
+  return mustPsql(['-At', '-c', sql]).trim();
+}
+
 function lit(value) {
   if (value === null || value === undefined) return 'NULL';
   if (typeof value === 'boolean') return value ? 'true' : 'false';
@@ -225,7 +234,14 @@ async function main() {
     check('legacy mode lists visible wishes only', legacyCards === 2, 'cards ' + legacyCards);
     await legacy.close();
 
+    // Before 004 the dashboard route just explains that an update is needed.
+    const legacyAdmin = await newPage(browser, port, '#admin');
+    check('dashboard before 004 asks for the update', /run the update in Supabase/.test(await text(legacyAdmin, '#gate-notice')));
+    await legacyAdmin.close();
+
     const claimCode = run004();
+    run005();
+    run005();
     loadFunctionShapes();
     check('004 printed a claim code', /^[0-9A-F]{4}(-[0-9A-F]{4}){7}$/.test(claimCode || ''), claimCode);
 
@@ -369,6 +385,86 @@ async function main() {
     await second.waitForFunction(() => WishboardStore.board && WishboardStore.board.name === 'Other Family', { timeout: 10000 });
     await second.click('#admin-close');
     check('new family board starts empty', (await second.$$('.wish-card')).length === 0);
+
+    // ---------------- owner dashboard ----------------
+    const goAdmin = async (page) => {
+      await page.evaluate(() => { location.hash = '#admin'; });
+      await page.waitForFunction(() => ['admin', 'gate'].includes(document.body.dataset.view));
+    };
+
+    // A signed-in parent who is not on the allowlist gets a polite refusal and no data.
+    await goAdmin(second);
+    await second.waitForFunction(() => !document.getElementById('owner-denied').hidden, { timeout: 10000 });
+    check('non-admin sees not authorised', /not authorised/.test(await text(second, '#owner-denied')));
+    check('non-admin sees no dashboard content', await second.$eval('#owner-content', (n) => n.hidden));
+    check('non-admin page holds no family data', !/Carino|Uncle Sam|puppy/.test(await text(second, '#owner-main')));
+    check('non-admin sees no dashboard link', await second.$eval('#link-admin', (n) => n.hidden));
+
+    // A kid (anonymous) is asked to sign in with email instead.
+    await goAdmin(kid);
+    check('anonymous visitor is sent to sign in', await kid.evaluate(() => document.body.dataset.view) === 'gate'
+      && /sign in with your email/.test(await text(kid, '#gate-notice')));
+
+    // Don's equivalent: the SQL Editor line, typed by the owner.
+    check('grant_app_admin works from the SQL Editor', /^Done/.test(scalar("select public.grant_app_admin('parent@example.test')")));
+    await parent.reload({ waitUntil: 'networkidle0' });
+    await parent.waitForFunction(() => document.body.dataset.view === 'board' && WishboardStore.role() === 'parent', { timeout: 10000 });
+    check('admin sees the dashboard link', await visible(parent, '#link-admin'));
+    await parent.click('#link-admin');
+    await parent.waitForFunction(() => document.body.dataset.view === 'admin' && document.querySelectorAll('#owner-boards tbody tr').length > 0 && document.querySelectorAll('#owner-wishes tbody tr').length > 0, { timeout: 10000 });
+    await shot(parent, '6-owner');
+
+    const cards = await parent.$$eval('#owner-stats .stat-card', (ns) => Object.fromEntries(ns.map((n) => [n.querySelector('.stat-label').textContent, Number(n.querySelector('.stat-value').textContent)])));
+    check('total users matches the database', cards['Total users'] === Number(scalar('select count(*) from auth.users')), JSON.stringify(cards));
+    check('parents with email counted', cards['Parents with email'] === 2, JSON.stringify(cards));
+    check('anonymous users counted', cards['Kids and Secret Santas'] === Number(scalar('select count(*) from auth.users where is_anonymous')), JSON.stringify(cards));
+    check('family boards counted', cards['Family boards'] === 2);
+    check('wishes counted', cards.Wishes === Number(scalar('select count(*) from public.wishes')));
+    check('open reports counted', cards['Open reports'] === 1);
+
+    const rows = await parent.$$eval('#owner-boards tbody tr', (trs) => trs.map((tr) => tr.innerText));
+    check('boards table lists both families', rows.length === 2 && rows.some((r) => /Carino Family/.test(r)) && rows.some((r) => /Other Family/.test(r)), rows.join(' | '));
+    const pageText = await text(parent, '#owner-main');
+    check('parent emails are masked', /p\*\*\*@example\.test/.test(pageText) && !/parent@example\.test|someone@example\.test/.test(pageText));
+    check('no share codes on the page', !pageText.includes(code) && !pageText.includes(newCode));
+    check('giver names are hidden by default', !/Uncle Sam|Aunty Jo/.test(pageText) && await parent.$eval('#owner-giver-head', (n) => n.hidden));
+    check('kids shown by first name', /Mia/.test(await text(parent, '#owner-wishes')) && !/Mia /.test(await text(parent, '#owner-wishes tbody tr:first-child td:first-child')));
+
+    await parent.click('#owner-givers');
+    await parent.waitForFunction(() => /Uncle Sam/.test(document.getElementById('owner-wishes').innerText), { timeout: 10000 });
+    check('toggle reveals giver names and logs it', Number(scalar("select count(*) from public.admin_audit where action = 'reveal_givers'")) >= 1);
+    check('grant notes are never shown', !/I will wrap it/.test(await text(parent, '#owner-wishes')));
+    await parent.click('#owner-givers');
+    await parent.waitForFunction(() => !/Uncle Sam/.test(document.getElementById('owner-wishes').innerText), { timeout: 10000 });
+
+    await parent.select('#owner-status', 'granted');
+    await parent.waitForFunction(() => document.querySelectorAll('#owner-wishes tbody tr').length === 2, { timeout: 10000 });
+    check('status filter works', true);
+    await parent.select('#owner-status', '');
+    await parent.type('#owner-search', 'kite');
+    await parent.waitForFunction(() => document.querySelectorAll('#owner-wishes tbody tr').length === 1 && /kite/.test(document.getElementById('owner-wishes').innerText), { timeout: 10000 });
+    check('search works', true);
+
+    const hideBtn = await parent.evaluateHandle(() => [...document.querySelectorAll('#owner-wishes tbody button')].find((b) => b.textContent === 'Hide'));
+    await hideBtn.click();
+    await parent.waitForFunction(() => /Hidden/.test(document.querySelector('#owner-wishes tbody tr').innerText) && document.querySelector('#owner-wishes tbody button').textContent === 'Unhide', { timeout: 10000 });
+    check('admin can hide a wish', scalar("select hidden from public.wishes where wish = 'a paper kite'") === 't');
+    await parent.click('#owner-wishes tbody button');
+    await parent.waitForFunction(() => document.querySelector('#owner-wishes tbody button').textContent === 'Hide', { timeout: 10000 });
+    check('admin can unhide it', scalar("select hidden from public.wishes where wish = 'a paper kite'") === 'f');
+
+    await parent.$eval('#owner-search', (n) => { n.value = ''; });
+    await parent.click('#owner-reported');
+    await parent.waitForFunction(() => document.querySelectorAll('#owner-wishes tbody tr').length === 1 && /puppy/.test(document.getElementById('owner-wishes').innerText), { timeout: 10000 });
+    const clearBtn = await parent.evaluateHandle(() => [...document.querySelectorAll('#owner-wishes tbody button')].find((b) => b.textContent === 'Clear reports'));
+    await clearBtn.click();
+    await parent.waitForFunction(() => /No wishes match/.test(document.getElementById('owner-wishes').innerText), { timeout: 10000 });
+    check('admin can clear reports', scalar('select count(*) from public.reports where resolved_at is null') === '0');
+    await parent.click('#owner-reported');
+    const viewBtn = await parent.evaluateHandle(() => [...document.querySelectorAll('#owner-boards tbody tr')].find((tr) => /Other Family/.test(tr.innerText)).querySelector('button'));
+    await viewBtn.click();
+    await parent.waitForFunction(() => /Showing wishes from Other Family/.test(document.getElementById('owner-board-filter').innerText) && /No wishes match/.test(document.getElementById('owner-wishes').innerText), { timeout: 10000 });
+    check('board filter narrows the wishes table', true);
   } finally {
     await browser.close();
     server.close();

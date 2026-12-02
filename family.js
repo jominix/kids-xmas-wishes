@@ -51,7 +51,7 @@
 
   function cacheEls() {
     [
-      'board-main', 'gate-main', 'community-main', 'board-bar', 'board-bar-name', 'board-bar-role',
+      'board-main', 'gate-main', 'community-main', 'owner-main', 'link-admin', 'link-admin-gate', 'board-bar', 'board-bar-name', 'board-bar-role',
       'btn-family-settings', 'btn-switch-board', 'gate-notice', 'gate-boards', 'gate-board-list',
       'gate-signed-out', 'gate-signed-in', 'gate-signed-in-as', 'signin-form', 'signin-email',
       'signin-error', 'signin-submit', 'code-form', 'code-input', 'code-error', 'code-back',
@@ -75,6 +75,7 @@
     els['board-main'].hidden = view !== 'board';
     els['gate-main'].hidden = view !== 'gate';
     els['community-main'].hidden = view !== 'community';
+    els['owner-main'].hidden = view !== 'admin';
     document.body.dataset.view = view;
     renderBoardBar(view);
   }
@@ -88,6 +89,7 @@
     els['board-bar-name'].textContent = board.name;
     els['board-bar-role'].textContent = 'You are ' + board.display_name + ' (' + roleLabel(board.role) + ')';
     els['btn-family-settings'].hidden = board.role !== 'parent';
+    els['link-admin'].hidden = !s.isAdmin;
   }
 
   async function showBoard() {
@@ -105,6 +107,7 @@
     els['gate-signed-out'].hidden = signedIn;
     els['gate-signed-in'].hidden = !signedIn;
     els['btn-sign-out'].hidden = !s.user;
+    els['link-admin-gate'].hidden = !s.isAdmin;
     if (signedIn) {
       els['gate-signed-in-as'].textContent = 'Signed in as ' + (s.user.email || 'a grown-up') + '.';
     }
@@ -129,6 +132,24 @@
     s.selectBoard(s.boards.find((b) => b.board_id === boardId));
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     await showBoard();
+  }
+
+  // The owner dashboard. Signed-out visitors are sent to sign in and come back
+  // here afterwards; everyone else is checked by the server.
+  async function showAdmin() {
+    const s = store();
+    if (s.mode === 'legacy') {
+      showGate({ notice: global.WishboardCloud.UPDATE_NEEDED });
+      return;
+    }
+    if (!s.isSignedInWithEmail()) {
+      localStorage.setItem(AFTER_SIGNIN_KEY, 'admin');
+      showGate({ notice: 'Please sign in with your email to open the owner dashboard.' });
+      return;
+    }
+    localStorage.removeItem(AFTER_SIGNIN_KEY);
+    setView('admin');
+    await global.WishboardAdmin.open(s.cloud);
   }
 
   async function showCommunity() {
@@ -185,8 +206,12 @@
       await showCommunity();
       return;
     }
-    if (s.mode !== 'cloud') {
+    if (s.mode !== 'cloud' && route.view !== 'admin') {
       await showBoard();
+      return;
+    }
+    if (route.view === 'admin' || (route.view === 'board' && s.isSignedInWithEmail() && localStorage.getItem(AFTER_SIGNIN_KEY) === 'admin')) {
+      await showAdmin();
       return;
     }
     if (route.view === 'join') {

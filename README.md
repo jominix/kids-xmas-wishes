@@ -45,6 +45,17 @@ Optional tidy-up: anonymous users who never come back can be deleted after a whi
 `delete from auth.users where is_anonymous and created_at < now() - interval '60 days';`
 (This also removes them from boards.)
 
+## Owner dashboard (Don)
+
+A site-wide view of users, families and wishes, at https://jominix.github.io/kids-xmas-wishes/#admin
+
+1. In the SQL Editor, run the whole of [`supabase/migrations/005_owner_dashboard.sql`](supabase/migrations/005_owner_dashboard.sql). It is safe to run again.
+2. Sign in on the site once with your own email (the same one you use as a parent).
+3. In the SQL Editor run `select public.grant_app_admin('your email');` typing your own email. It answers "Done." and is safe to run again. It only works from the SQL Editor.
+4. Open the site and tap **Owner dashboard** (it appears for admins only), or go to the `#admin` address above.
+
+It shows total users (parents with email and kids or Secret Santas without), every family with member counts, and every wish with status, visibility, community status and report counts, with search and filters. Kids appear by first name, parent emails are masked, and share codes and Secret Santa notes are never shown. Secret Santa names are off unless you tick the toggle, and each look is logged. You can hide a wish or clear its reports. Anyone else who opens the page sees "You are not authorised to view this page."
+
 ## Privacy
 
 - Only first names. No surname, school, address, location or email is stored in the wish board tables. Parent emails live only in Supabase Auth.

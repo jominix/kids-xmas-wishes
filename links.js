@@ -42,6 +42,8 @@
       route.joinCode = normalizeShareCode(hash.join);
     } else if ('community' in hash) {
       route.view = 'community';
+    } else if ('admin' in hash) {
+      route.view = 'admin';
     } else if ('claim' in hash) {
       route.view = 'claim';
     } else if ('family' in hash) {

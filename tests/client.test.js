@@ -6,6 +6,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const Links = require('../links.js');
 const Cloud = require('../cloud.js');
+const AdminLogic = require('../admin.js');
 
 const root = join(__dirname, '..');
 const CODE = 'Ab3_-xYz0123456789abcd';
@@ -106,21 +107,82 @@ test('schema.sql is generated from 004 (same body)', async () => {
 });
 
 test('every pgcrypto call in 004 is pinned to extensions', () => {
-  const sql = readFileSync(join(root, 'supabase/migrations/004_multi_family.sql'), 'utf8');
-  const calls = sql.match(/[\w.]*\b(gen_random_bytes|digest|crypt|gen_salt|hmac)\s*\(/g) || [];
-  assert.ok(calls.length > 0);
-  calls.forEach((c) => assert.match(c, /^extensions\./, c));
+  let total = 0;
+  ['004_multi_family.sql', '005_owner_dashboard.sql'].forEach((f) => {
+    const sql = readFileSync(join(root, 'supabase/migrations/' + f), 'utf8');
+    const calls = sql.match(/[\w.]*\b(gen_random_bytes|digest|crypt|gen_salt|hmac)\s*\(/g) || [];
+    calls.forEach((c) => assert.match(c, /^extensions\./, f + ': ' + c));
+    total += calls.length;
+  });
+  assert.ok(total > 0);
 });
 
 test('no secrets, owner email or em-dashes in shipped files', () => {
-  const files = ['index.html', 'app.js', 'family.js', 'cloud.js', 'links.js', 'store.js', 'config.js',
-    'supabase/schema.sql', 'supabase/migrations/004_multi_family.sql', 'README.md', 'ARCHITECTURE.md'];
+  const files = ['index.html', 'app.js', 'family.js', 'cloud.js', 'links.js', 'store.js', 'admin.js', 'config.js',
+    'supabase/schema.sql', 'supabase/migrations/004_multi_family.sql', 'supabase/migrations/005_owner_dashboard.sql',
+    'README.md', 'ARCHITECTURE.md'];
   files.forEach((f) => {
     const text = readFileSync(join(root, f), 'utf8');
     assert.doesNotMatch(text, /service_role\s*[:=]|sb_secret_[A-Za-z0-9]/, f + ' has a secret');
     assert.doesNotMatch(text, /@(gmail|outlook|hotmail|yahoo|icloud)\./i, f + ' mentions a personal email');
   });
-  ['index.html', 'app.js', 'family.js', 'cloud.js', 'links.js', 'store.js'].forEach((f) => {
+  ['index.html', 'app.js', 'family.js', 'cloud.js', 'links.js', 'store.js', 'admin.js'].forEach((f) => {
     assert.doesNotMatch(readFileSync(join(root, f), 'utf8'), /\u2014/, f + ' has an em-dash');
   });
+});
+
+test('parseRoute knows the owner dashboard hash', () => {
+  assert.equal(Links.parseRoute({ hash: '#admin', search: '' }).view, 'admin');
+});
+
+test('adminWishArgs maps dashboard filters to RPC arguments', () => {
+  assert.deepEqual(Cloud.adminWishArgs({}), {
+    p_limit: 50, p_offset: 0, p_search: null, p_board: null, p_status: null,
+    p_community: null, p_hidden: null, p_reported: null, p_show_givers: false,
+  });
+  const args = Cloud.adminWishArgs({
+    limit: 25, offset: 50, search: '  kite ', board: 'b1', status: 'granted', community: 'flagged',
+    hidden: 'visible', reportedOnly: true, showGivers: true,
+  });
+  assert.equal(args.p_search, 'kite');
+  assert.equal(args.p_hidden, false);
+  assert.equal(Cloud.adminWishArgs({ hidden: 'hidden' }).p_hidden, true);
+  assert.equal(args.p_reported, true);
+  assert.equal(args.p_show_givers, true);
+  assert.equal(args.p_offset, 50);
+});
+
+test('admin calls return rows with the total and surface refusals politely', async () => {
+  const client = {
+    async rpc(name) {
+      if (name === 'admin_boards') return { data: [{ total_count: '7', name: 'A' }], error: null };
+      if (name === 'admin_wishes') return { data: [], error: null };
+      if (name === 'is_app_admin') return { data: null, error: { message: 'Not authorised.' } };
+      return { data: null, error: null };
+    },
+    auth: {},
+  };
+  const cloud = Cloud.createCloud(client);
+  assert.deepEqual(await cloud.adminBoards(25, 0, ''), { rows: [{ total_count: '7', name: 'A' }], total: 7 });
+  assert.deepEqual(await cloud.adminWishes({}), { rows: [], total: 0 });
+  await assert.rejects(cloud.isAdmin(), /not authorised to view this page/);
+});
+
+test('admin page helpers', () => {
+  assert.equal(AdminLogic.pageRange(0, 0, 25), 'Nothing to show');
+  assert.equal(AdminLogic.pageRange(60, 25, 25), '26 to 50 of 60');
+  assert.equal(AdminLogic.pageRange(30, 25, 25), '26 to 30 of 30');
+  assert.equal(AdminLogic.statusLabel('granted'), 'Being granted');
+  assert.equal(AdminLogic.communityLabel('flagged', true), 'Reported and hidden');
+  assert.equal(AdminLogic.communityLabel('none', false), 'Not shared');
+  const cards = AdminLogic.statCards({ total_users: 8, anonymous_users: 6, parents_with_email: 2 });
+  assert.equal(cards.find((c) => c.label === 'Total users').value, 8);
+  assert.equal(cards.find((c) => c.label === 'Parents with email').value, 2);
+  assert.equal(cards.find((c) => c.label === 'Kids and Secret Santas').value, 6);
+});
+
+test('005 never returns share codes, claim hashes or grant notes', () => {
+  const sql = readFileSync(join(root, 'supabase/migrations/005_owner_dashboard.sql'), 'utf8');
+  assert.doesNotMatch(sql, /share_code|code_hash|\.note\b/);
+  assert.match(sql, /_require_admin\(\)/);
 });

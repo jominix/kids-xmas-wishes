@@ -1,4 +1,6 @@
-// Regenerates supabase/schema.sql from the shared body of 004_multi_family.sql.
+// Regenerates supabase/schema.sql from the shared bodies of the migrations
+// (004, then 005). The claim-code query that ends 004 is moved to the very end
+// so it is the result the SQL Editor shows.
 // Usage: node scripts/build-schema.mjs        (write)
 //        node scripts/build-schema.mjs --check (exit 1 if out of date)
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -7,12 +9,17 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MARKER = '-- ==== SHARED BODY';
+const END_MARKER = '-- ==== END SHARED BODY';
+const CLAIM_QUERY = /\n-- Last result: the one-time claim code[^\n]*\nselect \* from public\._issue_legacy_claim_code\(\);\n?/;
 const HEADER = `-- Wish Board v2: full setup for a NEW Supabase project.
 --
 -- Run this whole file once in the Supabase SQL Editor. It is generated from
--- supabase/migrations/004_multi_family.sql (same body), so it is also safe to
--- run on an existing board. Do not edit below the marker by hand: edit 004 and
--- run "npm run build:schema".
+-- supabase/migrations/004_multi_family.sql and 005_owner_dashboard.sql (same
+-- bodies, in order), so it is also safe to run on an existing board. Do not edit
+-- below the marker by hand: edit the migrations and run "npm run build:schema".
+--
+-- After running it, to use the owner dashboard: sign in on the site once, then
+-- run  select public.grant_app_admin('your email');  and open the site with #admin.
 --
 -- Privacy: no email address, surname, school or location is stored by this file.
 `;
@@ -20,12 +27,17 @@ const HEADER = `-- Wish Board v2: full setup for a NEW Supabase project.
 export function sharedBody(sql) {
   const i = sql.indexOf(MARKER);
   if (i < 0) throw new Error('Shared body marker not found');
-  return sql.slice(i);
+  const j = sql.indexOf(END_MARKER);
+  return j < 0 ? sql.slice(i) : sql.slice(i, j);
 }
 
 export function buildSchema() {
-  const migration = readFileSync(join(root, 'supabase/migrations/004_multi_family.sql'), 'utf8');
-  return HEADER + sharedBody(migration);
+  const read = (f) => readFileSync(join(root, 'supabase/migrations/' + f), 'utf8');
+  const first = sharedBody(read('004_multi_family.sql'));
+  if (!CLAIM_QUERY.test(first)) throw new Error('Claim-code query not found at the end of 004');
+  const second = sharedBody(read('005_owner_dashboard.sql'));
+  const claim = '\n-- Last result: the one-time claim code for the migrated board (if any).\nselect * from public._issue_legacy_claim_code();\n';
+  return HEADER + first.replace(CLAIM_QUERY, '\n') + '\n' + second.replace(/\s+$/, '\n') + claim;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -37,7 +49,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       console.error('supabase/schema.sql is out of date. Run: npm run build:schema');
       process.exit(1);
     }
-    console.log('schema.sql matches 004_multi_family.sql');
+    console.log('schema.sql matches migrations 004 and 005');
   } else {
     writeFileSync(target, next);
     console.log('Wrote supabase/schema.sql');

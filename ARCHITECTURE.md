@@ -23,8 +23,10 @@ Christmas Wish Board is a static HTML, CSS and vanilla JavaScript site on GitHub
 - `store.js`: facade that the UI calls. Chooses the mode, remembers the current board, and routes each action to `localStorage` or `cloud.js`.
 - `family.js`: UI for the gate, board bar, family settings (share link, rotate, members, approvals, reports), claim dialog and community board.
 - `app.js`: UI for the board itself: composer, cards, filters, grant, edit, delete, print, export. Role checks (`canPinWish`, `canGrantWish`, `isParentUnlocked`) decide which controls appear.
+- `admin.js`: owner dashboard UI (`#admin`): totals, families table and a searchable, filterable wishes table. Pure helpers are unit-tested; rows are drawn with `textContent` only.
+- `supabase/migrations/005_owner_dashboard.sql`: the owner dashboard database (see Owner dashboard). Run after 004.
 - `supabase/migrations/004_multi_family.sql`: the v2 database. Idempotent and self-contained, so it upgrades the old live schema (with or without 002 and 003) and also works on an empty project.
-- `supabase/schema.sql`: generated from 004 by `npm run build:schema` (same body, different header). A unit test fails if they drift.
+- `supabase/schema.sql`: generated from the bodies of 004 and 005 by `npm run build:schema` (004's claim-code query is moved to the very end so it is the result the SQL Editor shows). A unit test fails if they drift.
 - `supabase/migrations/002`, `003`: the old single-board files. They now refuse to run once 004 has been applied.
 - `scripts/build-schema.mjs`: regenerates `schema.sql`.
 - `tests/`: Node unit tests, SQL tests on throwaway Postgres, and two headless browser tests (see Testing).
@@ -73,6 +75,22 @@ No column stores a surname, school, address, location or email. Email addresses 
 
 Supabase also limits anonymous sign-ins (30 per hour per IP by default) and auth emails.
 
+## Owner dashboard (005)
+
+A site-wide view for the site owner at `#admin`. It never uses a `service_role` key; it is ordinary RPCs that check an allowlist.
+
+- `app_admins(user_id)` is the allowlist. RLS is on, there is no policy and no grant, so the API cannot read or change it. `admin_audit` (also RLS on, no policy) records moderation and Secret Santa reveals.
+- `grant_app_admin(email)` and `revoke_app_admin(email)` are for the SQL Editor only (execute revoked from `public`, `anon`, `authenticated`). They look the email up in `auth.users` (non-anonymous accounts only) and are idempotent. The owner types their own email, so it is never in the repo.
+- `admin_stats()`, `admin_boards(limit, offset, search)` and `admin_wishes(limit, offset, search, board, status, community, hidden, reported, show_givers)` are `SECURITY DEFINER`, `set search_path = ''`, and call `_require_admin()` first, which raises "Not authorised." unless `auth.uid()` is in `app_admins`. Lists are limited to 200 rows per call and return `total_count` for paging. `anon` cannot execute them at all. `is_app_admin()` tells the site whether to show the dashboard link and reveals only the caller's own status.
+- `admin_set_wish_hidden` and `admin_clear_reports` are the only writes. Both are admin-checked and logged. Clearing reports restores a wish that reports had hidden.
+- What the dashboard shows and hides:
+  - Kids: first name only (first word of the stored name).
+  - Parent emails: masked as `d***@host`. This is enough to tell families apart without exposing an address. No unmasked email is ever returned.
+  - Share codes, claim hashes and grant notes: never returned by any function.
+  - Secret Santa names: hidden by default. The goal of the board is a surprise, and counts, status and moderation do not need names. A "Show Secret Santa names" toggle passes `p_show_givers = true` for support cases, and each such call is written to `admin_audit`.
+- Admins get no special table access. They still cannot read a family's tables or share code through the normal API.
+- The page itself is only a client of those RPCs. A non-admin, a signed-out visitor and an anonymous kid get a polite message and no data. The real check is on the server, so editing the page changes nothing.
+
 ## Migrating the old board
 
 004 creates one board named "Carino Family" with `legacy_key = 'carino-family-v1'`, moves every existing wish and grant into it and gives it a share code. It has no members until it is claimed:
@@ -97,7 +115,8 @@ The client uses supabase-js with `flowType: 'implicit'` and `detectSessionInUrl:
 
 - `npm test`: Node unit tests for validation, local list helpers, links, the cloud error mapping, the schema sync, pgcrypto pinning, and a scan for secrets, personal emails and em-dashes.
 - `npm run test:sql`: throwaway Postgres databases that mimic Supabase (anon and authenticated roles, Supabase-style default grants, `auth.uid()` from `request.jwt.claims`, pgcrypto only in `extensions`). Scenarios: the live v1 state (original + 002 + 003 + sample data) then 004 twice; original only then 004; fresh `schema.sql` twice; claim by email; the old v1 RPCs before 004; and 002 or 003 refusing to run after 004. `tests/sql/v2-assertions.sql` switches between users and roles to check isolation, hidden giver names, the public view, rotation, single-use claims, rate limits and that migrated data is unchanged.
-- `npm run test:ui`: `ui-local.mjs` checks device-only mode. `ui-cloud.mjs` serves a stubbed Supabase client (`tests/fake-supabase.js`) whose RPCs run against a throwaway database built from the real SQL, then walks through legacy read-only mode, claim, join as kid and as Secret Santa, grant, community approval, report, rotation and a second family.
+- `tests/sql/admin-assertions.sql` (scenario A, 005 run twice on top of the migrated v1 data): anon and non-admins are denied everywhere, clients cannot call or read the admin helpers and tables, counts and masking are exact, no email, share code, claim hash or note appears in any output, the giver toggle is logged, moderation works and is logged, revoke and re-grant work.
+- `npm run test:ui`: `ui-local.mjs` checks device-only mode. `ui-cloud.mjs` serves a stubbed Supabase client (`tests/fake-supabase.js`) whose RPCs run against a throwaway database built from the real SQL, then walks through legacy read-only mode, claim, join as kid and as Secret Santa, grant, community approval, report, rotation, a second family, and the owner dashboard (refusal for non-admins, totals matching the database, masking, filters, hide and clear reports).
 - CI runs all of these on every push. Nothing in the tests talks to the live project.
 
 ## Conventions

@@ -36,6 +36,7 @@
           <button type="button" id="btn-family-settings" class="btn btn-ghost" hidden>Family settings</button>
           <button type="button" id="btn-switch-board" class="btn btn-ghost">My boards</button>
           <a href="#community" class="btn btn-ghost" id="link-community">Community board</a>
+          <a href="#admin" class="btn btn-ghost" id="link-admin" hidden>Owner dashboard</a>
         </div>
       </div>
     </header>
@@ -123,6 +124,7 @@
 
         <div class="gate-links">
           <a class="btn btn-ghost" href="#community">See the community board</a>
+          <a class="btn btn-ghost" href="#admin" id="link-admin-gate" hidden>Owner dashboard</a>
           <button type="button" class="btn btn-ghost" id="btn-use-local">Use this device only</button>
           <button type="button" class="btn btn-ghost" id="btn-sign-out" hidden>Sign out</button>
         </div>
@@ -141,6 +143,92 @@
         <p id="community-empty" class="empty-state" hidden>No community wishes yet. Check back soon.</p>
         <div class="gate-links">
           <a class="btn btn-ghost" href="#" id="community-back">Back to my board</a>
+        </div>
+      </section>
+    </main>
+
+    <main id="owner-main" hidden>
+      <section class="board-section owner-dash" aria-labelledby="owner-title">
+        <div class="board-header">
+          <h2 id="owner-title">Owner dashboard</h2>
+          <p id="owner-updated" class="wish-count"></p>
+        </div>
+        <p id="owner-denied" class="form-error" hidden role="alert"></p>
+        <div id="owner-content" hidden>
+          <p class="hint">A site-wide view for the owner. Kids appear by first name only, parent emails are masked, and share codes and Secret Santa notes are never shown.</p>
+          <p id="owner-error" class="form-error" hidden role="alert"></p>
+          <div id="owner-stats" class="stat-grid"></div>
+
+          <h3>Families</h3>
+          <div class="table-scroll">
+            <table class="owner-table" id="owner-boards">
+              <caption class="sr-only">All family boards</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Family</th><th scope="col">Parents</th><th scope="col">Kids</th><th scope="col">Santas</th>
+                  <th scope="col">Wishes</th><th scope="col">Granted</th><th scope="col">Reports</th><th scope="col">Added</th>
+                  <th scope="col">Parent emails</th><th scope="col"><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="pager" id="owner-boards-pager"></div>
+
+          <h3>Wishes</h3>
+          <form id="owner-filters" class="owner-filters" novalidate>
+            <label class="field grow">
+              <span>Search</span>
+              <input id="owner-search" type="text" maxlength="60" autocomplete="off" placeholder="Wish, first name or family">
+            </label>
+            <label class="field">
+              <span>Status</span>
+              <select id="owner-status">
+                <option value="">All</option>
+                <option value="open">Still open</option>
+                <option value="granted">Being granted</option>
+                <option value="received">Received</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Community</span>
+              <select id="owner-community">
+                <option value="">All</option>
+                <option value="none">Not shared</option>
+                <option value="pending">Waiting for approval</option>
+                <option value="approved">On the community board</option>
+                <option value="flagged">Reported and hidden</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Visibility</span>
+              <select id="owner-hidden">
+                <option value="">All</option>
+                <option value="hidden">Hidden only</option>
+                <option value="visible">Visible only</option>
+              </select>
+            </label>
+            <label class="check"><input type="checkbox" id="owner-reported"> Reported only</label>
+            <label class="check"><input type="checkbox" id="owner-givers"> Show Secret Santa names (each look is logged)</label>
+          </form>
+          <p id="owner-board-filter" class="hint" hidden></p>
+          <div class="table-scroll">
+            <table class="owner-table" id="owner-wishes">
+              <caption class="sr-only">Wishes across all families</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Kid</th><th scope="col">Wish</th><th scope="col">Family</th><th scope="col">Status</th>
+                  <th scope="col">Visibility</th><th scope="col">Community</th><th scope="col">Reports</th><th scope="col">Added</th>
+                  <th scope="col" id="owner-giver-head" hidden>Secret Santa</th><th scope="col"><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="pager" id="owner-wishes-pager"></div>
+        </div>
+        <div class="gate-links">
+          <a class="btn btn-ghost" href="#" id="owner-back">Back to my board</a>
         </div>
       </section>
     </main>
@@ -397,6 +485,7 @@
   <script src="links.js"></script>
   <script src="cloud.js"></script>
   <script src="store.js"></script>
+  <script src="admin.js"></script>
   <script src="family.js"></script>
   <script src="app.js"></script>
 </body>
