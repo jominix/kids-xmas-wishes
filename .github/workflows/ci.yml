@@ -28,7 +28,7 @@ jobs:
           node-version: '22'
       - name: Unit tests
         run: npm test
-      - name: SQL RPC tests
+      - name: SQL tests (migration, RLS, RPCs)
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
           PGPASSWORD: postgres
@@ -38,7 +38,9 @@ jobs:
         uses: browser-actions/setup-chrome@v1
       - name: Install UI test dependency
         run: npm install --no-save --no-fund --no-audit puppeteer-core@24.31.0
-      - name: localStorage UI tests
+      - name: UI tests (device-only and family boards)
         env:
           CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+          PGPASSWORD: postgres
         run: npm run test:ui

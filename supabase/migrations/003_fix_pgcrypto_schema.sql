@@ -2,6 +2,7 @@
 -- delete, and clear-all RPCs so this file can be run on its own.
 --
 -- Idempotent: safe to run more than once in the Supabase SQL Editor.
+-- Superseded by 004_multi_family.sql. It refuses to run once 004 is applied.
 -- Run this in https://supabase.com/dashboard/project/taxvjwiovibvdyfxbhqv/sql/new
 -- This file does not set or change the parent PIN, and it does not write any
 -- wish or grant data.
@@ -13,6 +14,14 @@
 -- If you have already applied the original schema.sql, running this file is
 -- enough. You do not also need to run 002_parent_edit_delete.sql. If 002 was
 -- already applied, this file is still safe to run.
+
+-- Wish Board v2 guard: this file is for the old single-board setup only.
+do $guard$
+begin
+  if to_regclass('public.boards') is not null then
+    raise exception 'This database already has Wish Board v2 (004_multi_family.sql). Do not run this older file.';
+  end if;
+end $guard$;
 
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;

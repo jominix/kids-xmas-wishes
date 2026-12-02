@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0c2a22">
-  <meta name="description" content="A kid-friendly Christmas wish board. Wishes can stay on this device, or sync across the family when a shared board is connected.">
+  <meta name="description" content="A kid-friendly Christmas wish board. Each family gets a private board, shared with a link.">
   <title>Christmas Wish Board</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%84%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -21,7 +21,7 @@
     <header class="hero">
       <p class="eyebrow">A family wish board</p>
       <h1>Christmas Wish Board</h1>
-      <p class="tagline" id="tagline">Kids pin a gift wish. Anyone can be a Secret Santa. Everything stays on this device until a shared board is connected.</p>
+      <p class="tagline" id="tagline">Kids pin a gift wish. Secret Santas grant them in secret.</p>
       <div id="countdown" class="countdown" aria-live="polite">
         <div class="count-block"><span id="count-days">0</span><small>days</small></div>
         <div class="count-block"><span id="count-hours">0</span><small>hours</small></div>
@@ -30,10 +30,123 @@
         <p id="countdown-label" class="countdown-label">until Christmas</p>
       </div>
       <p id="sync-status" class="sync-status" role="status"></p>
+      <div id="board-bar" class="board-bar" hidden>
+        <p class="board-bar-info"><strong id="board-bar-name"></strong> <span id="board-bar-role"></span></p>
+        <div class="board-bar-actions">
+          <button type="button" id="btn-family-settings" class="btn btn-ghost" hidden>Family settings</button>
+          <button type="button" id="btn-switch-board" class="btn btn-ghost">My boards</button>
+          <a href="#community" class="btn btn-ghost" id="link-community">Community board</a>
+        </div>
+      </div>
     </header>
 
-    <main>
-      <section class="composer" aria-labelledby="composer-title">
+    <main id="gate-main" hidden>
+      <section class="composer gate" id="family-gate" aria-labelledby="gate-title">
+        <h2 id="gate-title">Open your family board</h2>
+        <p class="modal-lead">Each family gets its own private board. Only people with your board link can see it or grant wishes.</p>
+        <p id="gate-notice" class="form-error" hidden role="alert"></p>
+
+        <div id="gate-boards" class="gate-card" hidden>
+          <h3>Your boards</h3>
+          <div id="gate-board-list" class="gate-board-list"></div>
+        </div>
+
+        <div class="gate-grid">
+          <div class="gate-card" id="gate-parent">
+            <h3>Grown-ups</h3>
+            <div id="gate-signed-out">
+              <p class="hint">Sign in with your email to start a board or manage yours. We email you a sign-in link, so there is no password to remember.</p>
+              <form id="signin-form" novalidate>
+                <label class="field">
+                  <span>Your email</span>
+                  <input id="signin-email" type="email" autocomplete="email" required placeholder="you@example.com">
+                </label>
+                <p id="signin-error" class="form-error" hidden role="alert"></p>
+                <button type="submit" class="btn btn-primary" id="signin-submit">Email me a sign-in link</button>
+              </form>
+              <form id="code-form" novalidate hidden>
+                <p class="hint" id="code-sent">Check your email and tap the sign-in link. If the email shows a 6 digit code, you can type it here instead.</p>
+                <label class="field">
+                  <span>Code from the email</span>
+                  <input id="code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456">
+                </label>
+                <p id="code-error" class="form-error" hidden role="alert"></p>
+                <div class="modal-actions">
+                  <button type="button" class="btn btn-ghost" id="code-back">Use a different email</button>
+                  <button type="submit" class="btn btn-primary">Sign in with code</button>
+                </div>
+              </form>
+            </div>
+            <div id="gate-signed-in" hidden>
+              <p class="hint" id="gate-signed-in-as"></p>
+              <form id="create-form" novalidate>
+                <h4>Start a new family board</h4>
+                <label class="field">
+                  <span>Board name</span>
+                  <input id="create-name" type="text" maxlength="40" autocomplete="off" placeholder="Our Family">
+                </label>
+                <label class="field">
+                  <span>Your first name</span>
+                  <input id="create-parent-name" type="text" maxlength="20" autocomplete="off" placeholder="Your first name">
+                </label>
+                <p id="create-error" class="form-error" hidden role="alert"></p>
+                <button type="submit" class="btn btn-primary">Create board</button>
+              </form>
+              <div class="modal-actions">
+                <button type="button" class="btn btn-ghost" id="btn-open-claim">I have a claim code</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="gate-card" id="gate-join">
+            <h3>Kids and Secret Santas</h3>
+            <p class="hint">Got a board link or code from a grown-up? Join with just a first name. No email needed.</p>
+            <form id="join-form" novalidate>
+              <label class="field">
+                <span>Board link or code</span>
+                <input id="join-code" type="text" autocomplete="off" placeholder="Paste the link or code">
+              </label>
+              <label class="field">
+                <span>First name or nickname</span>
+                <input id="join-name" type="text" maxlength="20" autocomplete="off" placeholder="Your first name">
+              </label>
+              <fieldset class="role-field">
+                <legend>I am joining as</legend>
+                <label class="role-option"><input type="radio" name="join-role" value="kid" checked> A kid who wants to pin wishes</label>
+                <label class="role-option"><input type="radio" name="join-role" value="giver"> A Secret Santa who grants wishes</label>
+              </fieldset>
+              <p id="join-error" class="form-error" hidden role="alert"></p>
+              <button type="submit" class="btn btn-primary">Join the board</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="gate-links">
+          <a class="btn btn-ghost" href="#community">See the community board</a>
+          <button type="button" class="btn btn-ghost" id="btn-use-local">Use this device only</button>
+          <button type="button" class="btn btn-ghost" id="btn-sign-out" hidden>Sign out</button>
+        </div>
+      </section>
+    </main>
+
+    <main id="community-main" hidden>
+      <section class="board-section" aria-labelledby="community-title">
+        <div class="board-header">
+          <h2 id="community-title">Community wish board</h2>
+          <p id="community-count" class="wish-count"></p>
+        </div>
+        <p class="hint community-hint">Wishes shared by families and approved by a parent. Only a first name and the wish are shown.</p>
+        <p id="community-error" class="form-error" hidden role="alert"></p>
+        <div id="community-board" class="board"></div>
+        <p id="community-empty" class="empty-state" hidden>No community wishes yet. Check back soon.</p>
+        <div class="gate-links">
+          <a class="btn btn-ghost" href="#" id="community-back">Back to my board</a>
+        </div>
+      </section>
+    </main>
+
+    <main id="board-main">
+      <section class="composer" id="composer" aria-labelledby="composer-title">
         <h2 id="composer-title">Pin a wish</h2>
         <form id="wish-form" novalidate autocomplete="off">
           <fieldset class="avatar-field">
@@ -91,6 +204,7 @@
         <button type="button" id="btn-print" class="btn btn-ghost">Print / share list</button>
         <button type="button" id="btn-change-pin" class="btn btn-ghost" hidden>Change PIN</button>
         <button type="button" id="btn-clear-all" class="btn btn-danger" hidden>Clear all wishes</button>
+        <button type="button" id="btn-family" class="btn btn-ghost" hidden>Family boards</button>
       </div>
       <input type="file" id="import-file" accept="application/json,.json" hidden>
       <p class="privacy-note" id="privacy-note">Privacy first: only a first name or nickname is needed. Until a shared board is connected, wishes stay in this browser on this device.</p>
@@ -193,6 +307,77 @@
     </form>
   </dialog>
 
+  <dialog id="claim-dialog" class="modal">
+    <form id="claim-form" method="dialog" novalidate>
+      <h2>Claim a board</h2>
+      <p class="modal-lead">Paste the one-time claim code shown in the Supabase SQL Editor. It works once and makes you the parent of that board.</p>
+      <label class="field">
+        <span>Claim code</span>
+        <input id="claim-code" type="text" autocomplete="off" placeholder="XXXX-XXXX-XXXX">
+      </label>
+      <label class="field">
+        <span>Your first name</span>
+        <input id="claim-name" type="text" maxlength="20" autocomplete="off" placeholder="Your first name">
+      </label>
+      <p id="claim-error" class="form-error" hidden role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="claim-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Claim board</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="admin-dialog" class="modal admin-modal">
+    <div class="admin-body">
+      <h2>Family settings</h2>
+      <section class="admin-section">
+        <h3>Share link</h3>
+        <p class="hint">Anyone with this link can join your board as a kid or a Secret Santa. If it reaches the wrong people, make a new link. The old link then stops working.</p>
+        <div class="share-row">
+          <input id="share-link" type="text" readonly aria-label="Board share link">
+          <button type="button" class="btn btn-primary" id="share-copy">Copy link</button>
+        </div>
+        <p class="hint">Board code: <code id="share-code"></code></p>
+        <button type="button" class="btn btn-ghost" id="share-rotate">Make a new link</button>
+      </section>
+      <section class="admin-section">
+        <h3>Members</h3>
+        <div id="admin-members" class="admin-list"></div>
+      </section>
+      <section class="admin-section">
+        <h3>Community board</h3>
+        <p class="hint">Shared wishes appear on the public community board only after you approve them. Only the first name and the wish are shown.</p>
+        <div id="admin-approvals" class="admin-list"></div>
+      </section>
+      <section class="admin-section">
+        <h3>Reports</h3>
+        <div id="admin-reports" class="admin-list"></div>
+      </section>
+      <p id="admin-error" class="form-error" hidden role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="admin-sign-out">Sign out</button>
+        <button type="button" class="btn btn-primary" id="admin-close">Done</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="report-dialog" class="modal">
+    <form id="report-form" method="dialog" novalidate>
+      <h2>Report this wish</h2>
+      <p id="report-preview" class="modal-lead"></p>
+      <label class="field">
+        <span>What is wrong? <em>(optional)</em></span>
+        <textarea id="report-reason" maxlength="200" rows="2" placeholder="For example: not a real wish, or unkind words"></textarea>
+      </label>
+      <p class="hint">After a few reports, a wish is hidden until its family takes a look.</p>
+      <p id="report-error" class="form-error" hidden role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="report-cancel">Cancel</button>
+        <button type="submit" class="btn btn-danger">Send report</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="print-dialog" class="modal print-sheet">
     <div class="print-toolbar">
       <h2>Print or share the list</h2>
@@ -209,7 +394,10 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
   <script src="validation.js"></script>
   <script src="board-ops.js"></script>
+  <script src="links.js"></script>
+  <script src="cloud.js"></script>
   <script src="store.js"></script>
+  <script src="family.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

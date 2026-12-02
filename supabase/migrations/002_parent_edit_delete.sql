@@ -1,11 +1,20 @@
 -- Parent-mode edit, delete cleanup, and clear-all RPCs.
 -- Idempotent: safe to run more than once in the Supabase SQL Editor.
+-- Superseded by 004_multi_family.sql. It refuses to run once 004 is applied.
 -- On the live project, prefer 003_fix_pgcrypto_schema.sql instead: it includes
 -- these functions and also fixes the pgcrypto schema qualification so Set parent
 -- PIN works. This file does not set or change the parent PIN.
 --
 -- pgcrypto lives in the extensions schema on Supabase. Installing it here (if
 -- needed) keeps a later setup from putting it in public.
+
+-- Wish Board v2 guard: this file is for the old single-board setup only.
+do $guard$
+begin
+  if to_regclass('public.boards') is not null then
+    raise exception 'This database already has Wish Board v2 (004_multi_family.sql). Do not run this older file.';
+  end if;
+end $guard$;
 
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;

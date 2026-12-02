@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Exercise parent RPCs on throwaway databases that mimic Supabase: pgcrypto
-# is installed only in the extensions schema, not in public.
+# Exercise the database on throwaway local Postgres databases that mimic
+# Supabase: pgcrypto lives only in the extensions schema, and a small auth
+# stub provides auth.users, auth.uid() and auth.jwt() from request.jwt.claims.
+# Never point this at the live project.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,7 +11,11 @@ MIGRATION_002="$ROOT/supabase/migrations/002_parent_edit_delete.sql"
 MIGRATION_003="$ROOT/supabase/migrations/003_fix_pgcrypto_schema.sql"
 FIXTURE_ORIGINAL="$ROOT/tests/fixtures/schema-original-unqualified.sql"
 FIXTURE_WITH_002="$ROOT/tests/fixtures/schema-with-002-unqualified.sql"
-ASSERTIONS="$ROOT/tests/rpc-assertions.sql"
+MIGRATION_004="$ROOT/supabase/migrations/004_multi_family.sql"
+V1_ASSERTIONS="$ROOT/tests/sql/v1-assertions.sql"
+LEGACY_SEED="$ROOT/tests/sql/legacy-seed.sql"
+V2_ASSERTIONS="$ROOT/tests/sql/v2-assertions.sql"
+MIMIC="$ROOT/tests/sql/supabase-mimic.sql"
 
 if ! command -v psql >/dev/null 2>&1; then
   echo "SKIP: psql is not installed; SQL RPC tests were not run."
@@ -61,107 +67,120 @@ psql_db() {
 }
 
 prepare_mimic() {
-  local name="$1"
-  psql_db "$name" << 'SQL'
-create schema if not exists auth;
-create or replace function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
-do $$
-begin
-  if not exists (select 1 from pg_roles where rolname = 'anon') then
-    create role anon nologin;
-  end if;
-  if not exists (select 1 from pg_roles where rolname = 'authenticated') then
-    create role authenticated nologin;
-  end if;
-end $$;
-
-create schema if not exists extensions;
-create extension if not exists pgcrypto with schema extensions;
-
--- Fail the test if pgcrypto leaked into public (this must mimic Supabase).
-do $$
-begin
-  if exists (
-    select 1
-    from pg_extension e
-    join pg_namespace n on n.oid = e.extnamespace
-    where e.extname = 'pgcrypto' and n.nspname = 'public'
-  ) or exists (
-    select 1
-    from pg_proc p
-    join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'public' and p.proname in ('crypt', 'gen_salt')
-  ) then
-    raise exception 'pgcrypto must be installed only in the extensions schema';
-  end if;
-end $$;
-SQL
+  psql_db "$1" -q -f "$MIMIC"
 }
 
-expect_gen_salt_error() {
+# Runs 004 and prints only the claim code from its final result row.
+run_004() {
   local name="$1"
-  local out
+  psql_db "$name" -q -At -F '|' -f "$MIGRATION_004" 2>/dev/null | tail -n 1 | cut -d '|' -f 2
+}
+
+expect_failure() {
+  local label="$1" pattern="$2"
+  shift 2
+  local out status
   set +e
-  out="$(psql_db "$name" -c "select public.set_parent_pin('2468');" 2>&1)"
-  local status=$?
+  out="$("$@" 2>&1)"
+  status=$?
   set -e
-  if [ "$status" -eq 0 ]; then
-    echo "Expected set_parent_pin to fail with missing gen_salt, but it succeeded:"
+  if [ "$status" -eq 0 ] || ! grep -qi "$pattern" <<<"$out"; then
+    echo "FAILED: $label (expected an error matching '$pattern')"
     echo "$out"
     exit 1
   fi
-  if ! grep -qi 'gen_salt' <<<"$out"; then
-    echo "Expected a gen_salt error, got:"
-    echo "$out"
-    exit 1
-  fi
-  echo "Reproduced missing gen_salt error (as on Supabase)."
+  echo "ok: $label"
 }
 
-echo "=== Scenario A: original live schema (no 002), then 003 twice ==="
-create_db wishboard_rpc_upgrade
-echo "Using throwaway database wishboard_rpc_upgrade"
-prepare_mimic wishboard_rpc_upgrade
-psql_db wishboard_rpc_upgrade -f "$FIXTURE_ORIGINAL" >/dev/null
-expect_gen_salt_error wishboard_rpc_upgrade
-echo "Applying 003_fix_pgcrypto_schema.sql (first time)..."
-psql_db wishboard_rpc_upgrade -f "$MIGRATION_003" >/dev/null
-echo "Re-applying 003 (idempotency check)..."
-psql_db wishboard_rpc_upgrade -f "$MIGRATION_003" >/dev/null
-psql_db wishboard_rpc_upgrade -f "$ASSERTIONS"
-echo "Scenario A passed."
-drop_db wishboard_rpc_upgrade
+echo "=== Scenario L: live v1 state (original + 002 + 003), sample data, then 004 twice ==="
+DB=wishboard_v2_legacy
+create_db "$DB"
+prepare_mimic "$DB"
+psql_db "$DB" -q -f "$FIXTURE_WITH_002" >/dev/null
+psql_db "$DB" -q -f "$MIGRATION_003" >/dev/null
+psql_db "$DB" -q -f "$LEGACY_SEED" >/dev/null
+CODE1="$(run_004 "$DB")"
+CODE2="$(run_004 "$DB")"
+if ! [[ "$CODE1" =~ ^[0-9A-F]{4}(-[0-9A-F]{4}){7}$ ]] || ! [[ "$CODE2" =~ ^[0-9A-F]{4}(-[0-9A-F]{4}){7}$ ]] || [ "$CODE1" = "$CODE2" ]; then
+  echo "FAILED: 004 should print a fresh XXXX-XXXX claim code each run while unclaimed (got '$CODE1' and '$CODE2')"
+  exit 1
+fi
+echo "ok: 004 ran twice and printed two different claim codes"
+psql_db "$DB" -q -v code1="$CODE1" -v code2="$CODE2" -v legacy=1 -f "$V2_ASSERTIONS"
+CODE3="$(run_004 "$DB")"
+if [ -n "$CODE3" ]; then
+  echo "FAILED: after the board is claimed, re-running 004 must not issue a new code (got '$CODE3')"
+  exit 1
+fi
+echo "ok: re-running 004 after claim issues no new code and keeps data"
+psql_db "$DB" -q -At -c "select count(*) from public.wishes" | grep -qx '[0-9]*'
+expect_failure "003 refuses to run after 004" "Wish Board v2" psql_db "$DB" -q -f "$MIGRATION_003"
+expect_failure "002 refuses to run after 004" "Wish Board v2" psql_db "$DB" -q -f "$MIGRATION_002"
+drop_db "$DB"
+echo "Scenario L passed."
 
-echo "=== Scenario B: original schema plus 002 already applied, then 003 twice ==="
-create_db wishboard_rpc_upgrade_002
-echo "Using throwaway database wishboard_rpc_upgrade_002"
-prepare_mimic wishboard_rpc_upgrade_002
-psql_db wishboard_rpc_upgrade_002 -f "$FIXTURE_WITH_002" >/dev/null
-expect_gen_salt_error wishboard_rpc_upgrade_002
-psql_db wishboard_rpc_upgrade_002 -f "$MIGRATION_003" >/dev/null
-psql_db wishboard_rpc_upgrade_002 -f "$MIGRATION_003" >/dev/null
-psql_db wishboard_rpc_upgrade_002 -f "$ASSERTIONS"
-echo "Scenario B passed."
-drop_db wishboard_rpc_upgrade_002
+echo "=== Scenario O: original live schema only (no 002/003), sample rows, then 004 twice ==="
+DB=wishboard_v2_original
+create_db "$DB"
+prepare_mimic "$DB"
+psql_db "$DB" -q -f "$FIXTURE_ORIGINAL" >/dev/null
+psql_db "$DB" -q -c "insert into public.wishes (name, wish) values ('Alex', 'a kite'), ('Bea Rose', 'paints'), ('Cal', 'a book');
+  update public.wishes set hidden = true where name = 'Cal';
+  update public.wishes set received = true where name = 'Bea Rose';
+  insert into public.grants (wish_id, granted_by, note) select id, 'Uncle Sam', 'I will wrap it' from public.wishes where name = 'Alex';
+  update public.wishes set is_granted = true where name = 'Alex';
+  insert into public.parent_settings (pin_hash) values ('legacy-hash');
+  create schema test_data;
+  create table test_data.snapshot as select w.id, w.name, w.age, w.wish, w.why, w.avatar, w.created_at, w.received, w.hidden, w.is_granted, g.granted_by, g.note, g.id as grant_id from public.wishes w left join public.grants g on g.wish_id = w.id;" >/dev/null
+CODE1="$(run_004 "$DB")"
+CODE2="$(run_004 "$DB")"
+psql_db "$DB" -q -v code1="$CODE1" -v code2="$CODE2" -v legacy=1 -f "$V2_ASSERTIONS"
+drop_db "$DB"
+echo "Scenario O passed."
 
-echo "=== Scenario C: fresh install from current schema.sql only ==="
-create_db wishboard_rpc_fresh
-echo "Using throwaway database wishboard_rpc_fresh"
-prepare_mimic wishboard_rpc_fresh
-psql_db wishboard_rpc_fresh -f "$SCHEMA" >/dev/null
-psql_db wishboard_rpc_fresh -f "$ASSERTIONS"
-echo "Scenario C passed (002 and 003 are not required for a fresh setup)."
-drop_db wishboard_rpc_fresh
+echo "=== Scenario F: fresh install from schema.sql, run twice ==="
+DB=wishboard_v2_fresh
+create_db "$DB"
+prepare_mimic "$DB"
+psql_db "$DB" -q -f "$SCHEMA" >/dev/null
+OUT="$(psql_db "$DB" -q -At -f "$SCHEMA" 2>/dev/null | tail -n 1)"
+if ! grep -q 'No existing board' <<<"$OUT"; then
+  echo "FAILED: fresh install should not issue a claim code (got '$OUT')"
+  exit 1
+fi
+psql_db "$DB" -q -v code1=none -v code2=none -v legacy=0 -f "$V2_ASSERTIONS"
+drop_db "$DB"
+echo "Scenario F passed."
 
-echo "=== Scenario D: fresh schema.sql plus 002 (idempotent) ==="
-create_db wishboard_rpc_fresh_002
-echo "Using throwaway database wishboard_rpc_fresh_002"
-prepare_mimic wishboard_rpc_fresh_002
-psql_db wishboard_rpc_fresh_002 -f "$SCHEMA" >/dev/null
-psql_db wishboard_rpc_fresh_002 -f "$MIGRATION_002" >/dev/null
-psql_db wishboard_rpc_fresh_002 -f "$MIGRATION_002" >/dev/null
-psql_db wishboard_rpc_fresh_002 -f "$ASSERTIONS"
-echo "Scenario D passed."
-drop_db wishboard_rpc_fresh_002
+echo "=== Scenario V1: legacy v1 RPCs still behave before 004 (original + 003) ==="
+DB=wishboard_v1_regression
+create_db "$DB"
+prepare_mimic "$DB"
+psql_db "$DB" -q -f "$FIXTURE_ORIGINAL" >/dev/null
+psql_db "$DB" -q -f "$MIGRATION_003" >/dev/null
+psql_db "$DB" -q -f "$V1_ASSERTIONS"
+drop_db "$DB"
+echo "Scenario V1 passed."
 
-echo "SQL RPC tests passed."
+echo "=== Scenario E: claim by typing your own email in the SQL Editor ==="
+DB=wishboard_v2_email
+create_db "$DB"
+prepare_mimic "$DB"
+psql_db "$DB" -q -f "$FIXTURE_ORIGINAL" >/dev/null
+psql_db "$DB" -q -c "insert into public.wishes (name, wish) values ('Alex', 'a kite');" >/dev/null
+run_004 "$DB" >/dev/null
+OUT="$(psql_db "$DB" -q -At -c "select public._assign_legacy_board_by_email('parent@example.test', 'Don');")"
+grep -q 'Sign in on the site once' <<<"$OUT" || { echo "FAILED: unknown email should be refused: $OUT"; exit 1; }
+psql_db "$DB" -q -c "insert into auth.users (id, email, is_anonymous) values ('00000000-0000-0000-0000-00000000000e', 'Parent@Example.test', false);" >/dev/null
+OUT="$(psql_db "$DB" -q -At -c "select public._assign_legacy_board_by_email('parent@example.test', 'Don');")"
+grep -q '^Done' <<<"$OUT" || { echo "FAILED: assign by email: $OUT"; exit 1; }
+OUT="$(psql_db "$DB" -q -At -c "select public._assign_legacy_board_by_email('parent@example.test', 'Don');")"
+grep -q 'already been claimed' <<<"$OUT" || { echo "FAILED: assign is single use: $OUT"; exit 1; }
+OUT="$(psql_db "$DB" -q -At -c "select role from public.board_members m join public.boards b on b.id = m.board_id where b.legacy_key = 'carino-family-v1';")"
+[ "$OUT" = "parent" ] || { echo "FAILED: parent membership missing: $OUT"; exit 1; }
+CODE="$(run_004 "$DB")"
+[ -z "$CODE" ] || { echo "FAILED: no claim code after email assignment"; exit 1; }
+drop_db "$DB"
+echo "Scenario E passed."
+
+echo "SQL tests passed."

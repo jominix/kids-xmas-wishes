@@ -1,0 +1,126 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const Links = require('../links.js');
+const Cloud = require('../cloud.js');
+
+const root = join(__dirname, '..');
+const CODE = 'Ab3_-xYz0123456789abcd';
+
+test('parseRoute reads join, community, claim and family hashes', () => {
+  assert.deepEqual(Links.parseRoute({ hash: '#join=' + CODE, search: '' }), { view: 'join', joinCode: CODE });
+  assert.equal(Links.parseRoute({ hash: '#community', search: '' }).view, 'community');
+  assert.equal(Links.parseRoute({ hash: '#claim', search: '' }).view, 'claim');
+  assert.equal(Links.parseRoute({ hash: '#family', search: '' }).view, 'gate');
+  assert.equal(Links.parseRoute({ hash: '', search: '' }).view, 'board');
+});
+
+test('parseRoute spots magic link redirects (implicit, PKCE, token hash)', () => {
+  assert.equal(Links.parseRoute({ hash: '#access_token=a&refresh_token=b&type=magiclink', search: '' }).authTokens, true);
+  assert.equal(Links.parseRoute({ hash: '', search: '?code=abc' }).authCode, 'abc');
+  const th = Links.parseRoute({ hash: '', search: '?token_hash=xyz&type=email' });
+  assert.equal(th.tokenHash, 'xyz');
+  assert.equal(th.tokenType, 'email');
+});
+
+test('parseRoute turns auth errors into friendly text', () => {
+  const r = Links.parseRoute({ hash: '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired', search: '' });
+  assert.match(r.authError, /expired or was already used/);
+  assert.doesNotMatch(r.authError, /\u2014/);
+});
+
+test('normalizeShareCode accepts bare codes and full links, rejects junk', () => {
+  assert.equal(Links.normalizeShareCode(CODE), CODE);
+  assert.equal(Links.normalizeShareCode('  ' + CODE + ' '), CODE);
+  assert.equal(Links.normalizeShareCode('https://jominix.github.io/kids-xmas-wishes/#join=' + CODE), CODE);
+  assert.equal(Links.normalizeShareCode('short'), '');
+  assert.equal(Links.normalizeShareCode('<script>alert(1)</script>'), '');
+  assert.equal(Links.normalizeShareCode(''), '');
+});
+
+test('normalizeClaimCode strips dashes and spaces and needs 32 hex chars', () => {
+  const raw = '0394-0308-be1f-904e-53a5-3cf6-7a5e-73d8';
+  assert.equal(Links.normalizeClaimCode(raw), '03940308BE1F904E53A53CF67A5E73D8');
+  assert.equal(Links.normalizeClaimCode('0394 0308'), '');
+});
+
+test('buildShareLink keeps the code in the hash on GitHub Pages paths', () => {
+  const loc = { origin: 'https://jominix.github.io', pathname: '/kids-xmas-wishes/index.html' };
+  assert.equal(Links.buildShareLink(loc, CODE), 'https://jominix.github.io/kids-xmas-wishes/#join=' + CODE);
+  assert.equal(Links.siteBase({ origin: 'https://jominix.github.io', pathname: '/kids-xmas-wishes/' }), 'https://jominix.github.io/kids-xmas-wishes/');
+});
+
+test('isValidEmail is a light sanity check', () => {
+  assert.equal(Links.isValidEmail('a@b.co'), true);
+  assert.equal(Links.isValidEmail('nope'), false);
+});
+
+test('cloud errorMessage maps setup and auth problems to friendly text', () => {
+  assert.equal(Cloud.errorMessage({ code: 'PGRST202', message: 'Could not find the function public.board_wishes' }), Cloud.UPDATE_NEEDED);
+  assert.match(Cloud.errorMessage({ message: 'Anonymous sign-ins are disabled' }), /anonymous sign-ins/);
+  assert.match(Cloud.errorMessage({ message: 'Email address not authorized' }), /email sending/);
+  assert.match(Cloud.errorMessage({ status: 429, message: 'email rate limit exceeded' }), /wait a minute/);
+  assert.equal(Cloud.errorMessage({ message: 'Slow down a little. Please wait a few minutes and try again.' }), 'Slow down a little. Please wait a few minutes and try again.');
+  assert.match(Cloud.errorMessage({ message: 'permission denied for function board_wishes' }), /do not have access/);
+});
+
+test('normalizeBoardWish hides nothing extra and keeps giver fields null for kids', () => {
+  const kidView = Cloud.normalizeBoardWish({
+    id: '1', name: 'Mia', age: 6, wish: 'a puppy', why: '', avatar: '🐻', created_at: 'x',
+    received: false, hidden: false, is_granted: true, share_public: true, public_status: 'pending',
+    report_count: 0, grant_id: null, granted_by: null, grant_note: null, grant_mine: false,
+  });
+  assert.equal(kidView.grant.grantedBy, '');
+  assert.equal(kidView.grant.mine, false);
+  assert.equal(kidView.publicStatus, 'pending');
+  const open = Cloud.normalizeBoardWish({ id: '2', name: 'Al', wish: 'kite', is_granted: false });
+  assert.equal(open.grant, null);
+  assert.equal(open.publicStatus, 'none');
+});
+
+test('createCloud wraps RPC errors and join failures', async () => {
+  const calls = [];
+  const client = {
+    async rpc(name, args) {
+      calls.push([name, args]);
+      if (name === 'join_board') return { data: { ok: false, message: 'That board code did not work.' }, error: null };
+      if (name === 'board_wishes') return { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } };
+      return { data: [], error: null };
+    },
+    auth: { async getSession() { return { data: { session: null } }; } },
+  };
+  const cloud = Cloud.createCloud(client);
+  await assert.rejects(cloud.joinBoard(CODE, 'kid', 'Mia'), /did not work/);
+  await assert.rejects(cloud.wishes('b'), (err) => err.updateNeeded === true);
+  await cloud.addWish('b', { name: ' Mia ', age: '', wish: ' kite ', why: '', avatar: '⭐' });
+  const add = calls.find((c) => c[0] === 'board_add_wish')[1];
+  assert.deepEqual(add, { p_board: 'b', p_wish: 'kite', p_name: 'Mia', p_age: null, p_why: '', p_avatar: '⭐' });
+});
+
+test('schema.sql is generated from 004 (same body)', async () => {
+  const { buildSchema } = await import('../scripts/build-schema.mjs');
+  assert.equal(readFileSync(join(root, 'supabase/schema.sql'), 'utf8'), buildSchema());
+});
+
+test('every pgcrypto call in 004 is pinned to extensions', () => {
+  const sql = readFileSync(join(root, 'supabase/migrations/004_multi_family.sql'), 'utf8');
+  const calls = sql.match(/[\w.]*\b(gen_random_bytes|digest|crypt|gen_salt|hmac)\s*\(/g) || [];
+  assert.ok(calls.length > 0);
+  calls.forEach((c) => assert.match(c, /^extensions\./, c));
+});
+
+test('no secrets, owner email or em-dashes in shipped files', () => {
+  const files = ['index.html', 'app.js', 'family.js', 'cloud.js', 'links.js', 'store.js', 'config.js',
+    'supabase/schema.sql', 'supabase/migrations/004_multi_family.sql', 'README.md', 'ARCHITECTURE.md'];
+  files.forEach((f) => {
+    const text = readFileSync(join(root, f), 'utf8');
+    assert.doesNotMatch(text, /service_role\s*[:=]|sb_secret_[A-Za-z0-9]/, f + ' has a secret');
+    assert.doesNotMatch(text, /@(gmail|outlook|hotmail|yahoo|icloud)\./i, f + ' mentions a personal email');
+  });
+  ['index.html', 'app.js', 'family.js', 'cloud.js', 'links.js', 'store.js'].forEach((f) => {
+    assert.doesNotMatch(readFileSync(join(root, f), 'utf8'), /\u2014/, f + ' has an em-dash');
+  });
+});

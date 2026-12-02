@@ -205,8 +205,32 @@ function startLights() {
   }
 }
 
+function storeMode() {
+  return window.WishboardStore ? WishboardStore.mode : 'local';
+}
+
+function cloudRole() {
+  return window.WishboardStore ? WishboardStore.role() : null;
+}
+
 function isParentUnlocked() {
+  const mode = storeMode();
+  if (mode === 'cloud') return cloudRole() === 'parent';
+  if (mode === 'legacy') return false;
   return Boolean(state.parent || state.parentToken || sessionStorage.getItem(SESSION_PARENT) === '1');
+}
+
+// Kids and parents pin wishes; Secret Santas and parents grant them.
+function canPinWish() {
+  const mode = storeMode();
+  if (mode === 'cloud') return ['kid', 'parent'].includes(cloudRole());
+  return mode === 'local';
+}
+
+function canGrantWish() {
+  const mode = storeMode();
+  if (mode === 'cloud') return ['giver', 'parent'].includes(cloudRole());
+  return mode === 'local';
 }
 
 async function setParentUnlocked(on, token) {
@@ -247,6 +271,8 @@ function forgetMyGrant(grantId) {
 function canUndoGrant(wish) {
   if (!wish.grant) return false;
   if (isParentUnlocked()) return true;
+  if (storeMode() === 'cloud') return Boolean(wish.grant.mine);
+  if (storeMode() === 'legacy') return false;
   if (window.WishboardStore && WishboardStore.canUndo(wish.id)) return true;
   return myGrantIds().includes(wish.grant.grantId);
 }
@@ -354,7 +380,12 @@ function renderCard(wish) {
   if (wish.why) card.appendChild(el('p', 'card-why', '"' + wish.why + '"'));
 
   if (wish.hidden && isParentUnlocked()) {
-    card.appendChild(el('div', 'badge hidden-badge', 'Hidden from the public board'));
+    card.appendChild(el('div', 'badge hidden-badge', storeMode() === 'cloud'
+      ? 'Hidden from kids and Secret Santas'
+      : 'Hidden from the public board'));
+  }
+  if (isParentUnlocked() && storeMode() === 'cloud' && wish.sharePublic) {
+    card.appendChild(el('div', 'badge community-badge', communityLabel(wish.publicStatus)));
   }
 
   if (wish.grant && !wish.received) {
@@ -371,7 +402,7 @@ function renderCard(wish) {
   }
 
   const actions = el('div', 'card-actions');
-  if (!wish.received && !wish.grant && !wish.hidden) {
+  if (!wish.received && !wish.grant && !wish.hidden && canGrantWish()) {
     const grantBtn = el('button', 'btn btn-primary', 'Grant this wish');
     grantBtn.type = 'button';
     grantBtn.addEventListener('click', () => openGrant(wish.id));
@@ -399,6 +430,8 @@ function renderCard(wish) {
     hideBtn.addEventListener('click', () => { toggleHidden(wish.id); });
     actions.appendChild(hideBtn);
 
+    if (storeMode() === 'cloud') appendCommunityActions(actions, wish);
+
     const del = el('button', 'btn btn-danger', 'Delete');
     del.type = 'button';
     del.addEventListener('click', () => requestDelete(wish.id));
@@ -408,13 +441,62 @@ function renderCard(wish) {
   return card;
 }
 
+function communityLabel(status) {
+  if (status === 'approved') return 'On the community board';
+  if (status === 'flagged') return 'Community: reported, hidden for review';
+  return 'Community: waiting for approval';
+}
+
+function appendCommunityActions(actions, wish) {
+  if (wish.sharePublic && wish.publicStatus !== 'approved' && !wish.hidden) {
+    const approve = el('button', 'btn btn-ghost', 'Approve for community');
+    approve.type = 'button';
+    approve.addEventListener('click', () => { runCommunity(() => WishboardStore.reviewPublic(wish.id, true)); });
+    actions.appendChild(approve);
+  }
+  const share = el('button', 'btn btn-ghost', wish.sharePublic ? 'Stop sharing' : 'Share to community');
+  share.type = 'button';
+  share.addEventListener('click', () => toggleCommunity(wish));
+  actions.appendChild(share);
+}
+
+function toggleCommunity(wish) {
+  if (wish.sharePublic) {
+    runCommunity(() => WishboardStore.setPublic(wish.id, false));
+    return;
+  }
+  const first = String(wish.name || '').trim().split(/\s+/)[0];
+  openConfirm({
+    title: 'Share to the community board?',
+    lead: 'Only "' + first + '" and the wish text will be shown to everyone. Nothing appears until you approve it.',
+    ok: 'Share and wait for approval',
+    action: () => runCommunity(() => WishboardStore.setPublic(wish.id, true)),
+  });
+}
+
+async function runCommunity(fn) {
+  try {
+    await fn();
+    await refreshWishes();
+  } catch (ex) {
+    openConfirm({
+      title: 'Could not update sharing',
+      lead: ex.message || 'Please try again.',
+      ok: 'OK',
+      action: () => {},
+    });
+  }
+}
+
 function renderBoard() {
   const list = visibleWishes();
   els.board.replaceChildren();
   list.forEach((wish) => els.board.appendChild(renderCard(wish)));
   if (state.wishes.length === 0) {
     els.emptyState.hidden = false;
-    els.emptyState.textContent = 'The board is waiting for wishes. Pin the first one above!';
+    els.emptyState.textContent = canPinWish()
+      ? 'The board is waiting for wishes. Pin the first one above!'
+      : 'The board is waiting for wishes.';
   } else if (list.length === 0) {
     els.emptyState.hidden = false;
     els.emptyState.textContent = 'No wishes match this filter yet.';
@@ -436,13 +518,19 @@ function renderBoard() {
 
 function renderFooter() {
   const on = isParentUnlocked();
-  els.btnParent.hidden = on;
-  els.btnLock.hidden = !on;
+  const local = storeMode() === 'local';
+  els.btnParent.hidden = on || !local;
+  els.btnLock.hidden = !on || !local;
   els.btnExport.hidden = !on;
-  els.btnImport.hidden = !on;
-  els.btnChangePin.hidden = !on;
+  els.btnImport.hidden = !on || !local;
+  els.btnChangePin.hidden = !on || !local;
   if (els.btnClearAll) els.btnClearAll.hidden = !on;
+  if (els.btnFamily) els.btnFamily.hidden = !(local && window.WishboardStore && WishboardStore.cloudAvailable);
   els.btnParent.textContent = state.hasPin ? 'Parent mode' : 'Set parent PIN';
+  if (els.composer) els.composer.hidden = !canPinWish();
+  if (storeMode() === 'cloud' && cloudRole() === 'kid' && els.kidName && !els.kidName.value) {
+    els.kidName.value = WishboardStore.board.display_name || '';
+  }
 }
 
 function updateCharCounts() {
@@ -454,33 +542,55 @@ function updateCharCounts() {
 }
 
 function renderChrome() {
-  const shared = window.WishboardStore && WishboardStore.isShared();
+  const mode = storeMode();
+  if (mode === 'cloud' || mode === 'legacy') {
+    renderCloudChrome(mode);
+    return;
+  }
   if (els.tagline) {
-    els.tagline.textContent = shared
-      ? 'Kids pin a gift wish. Anyone can be a Secret Santa. Wishes and grants sync across every device on this shared board.'
-      : 'Kids pin a gift wish. Anyone can be a Secret Santa. Everything stays on this device until a shared board is connected.';
+    els.tagline.textContent = 'Kids pin a gift wish. Anyone can be a Secret Santa. In this mode everything stays on this device.';
   }
   if (els.privacyNote) {
-    els.privacyNote.textContent = shared
-      ? 'Privacy first: only a first name or nickname is needed. Wishes sync on the shared board. Secret Santa names are stored separately and are hidden from the public view. Parents can see them after unlocking with the family PIN.'
-      : 'Privacy first: only a first name or nickname is needed. Until a shared board is connected, wishes stay in this browser on this device.';
+    els.privacyNote.textContent = 'Privacy first: only a first name or nickname is needed. In this mode, wishes stay in this browser on this device.';
   }
   if (els.parentHint) {
-    els.parentHint.textContent = shared
-      ? 'This PIN is shared for the whole family board. It is stored as a bcrypt hash in the database, never as plain text. It is a gentle lock, not strong security.'
-      : 'This PIN is a gentle lock so kids do not delete wishes or peek at Secret Santa names. It is stored only on this device, as a hash. It is not strong security.';
+    els.parentHint.textContent = 'This PIN is a gentle lock so kids do not delete wishes or peek at Secret Santa names. It is stored only on this device, as a hash. It is not strong security.';
   }
   if (els.syncStatus) {
-    els.syncStatus.className = 'sync-status ' + (shared ? 'shared' : (state.syncError ? 'warn' : 'local'));
-    if (shared) {
-      els.syncStatus.textContent = 'Shared board is on. Wishes and Secret Santa grants appear on every device.';
-    } else if (state.syncError) {
+    els.syncStatus.className = 'sync-status ' + (state.syncError ? 'warn' : 'local');
+    if (state.syncError) {
       els.syncStatus.textContent = state.syncError.indexOf('device-only') !== -1
         ? state.syncError
-        : 'Shared board could not be reached, so this browser is using device-only storage. ' + state.syncError;
+        : 'Family boards could not be reached, so this browser is using device-only storage. ' + state.syncError;
+    } else if (window.WishboardStore && WishboardStore.cloudAvailable) {
+      els.syncStatus.textContent = 'Using this device only. Tap Family boards at the bottom to share a private board with your family.';
     } else {
       els.syncStatus.textContent = 'Using this device only. Connect a free Supabase project to sync across phones and tablets.';
     }
+  }
+}
+
+function renderCloudChrome(mode) {
+  const board = WishboardStore.board;
+  if (els.tagline) {
+    els.tagline.textContent = 'Kids pin a gift wish. Secret Santas grant them in secret. Each family board is private and shared with a link.';
+  }
+  if (els.privacyNote) {
+    els.privacyNote.textContent = 'Privacy first: only first names are used. Your board is private to people with your link. Secret Santa names are only shown to parents and to the Secret Santa who offered. Nothing is public unless a parent shares and approves a wish.';
+  }
+  if (!els.syncStatus) return;
+  if (mode === 'legacy') {
+    els.syncStatus.className = 'sync-status warn';
+    els.syncStatus.textContent = 'The wish board is being updated. You can look, but changes are paused. ' + WishboardCloud.UPDATE_NEEDED;
+    return;
+  }
+  els.syncStatus.className = 'sync-status shared';
+  els.syncStatus.textContent = board
+    ? 'Family board is on. Wishes and Secret Santa grants appear on every device that joined.'
+    : 'Open or join a family board to see wishes.';
+  if (state.syncError) {
+    els.syncStatus.className = 'sync-status warn';
+    els.syncStatus.textContent = state.syncError;
   }
 }
 
@@ -495,6 +605,18 @@ function render() {
 
 async function refreshWishes() {
   const token = isParentUnlocked() && window.WishboardStore ? WishboardStore.getParentToken() : null;
+  if (window.WishboardStore && storeMode() !== 'local') {
+    try {
+      state.wishes = await WishboardStore.loadWishes();
+      if (storeMode() === 'cloud') state.syncError = null;
+    } catch (ex) {
+      state.syncError = ex.message || 'Could not load the wish board. Please try again.';
+    }
+    state.mode = WishboardStore.mode;
+    render();
+    if (window.WishboardFamily) WishboardFamily.renderBoardBar();
+    return;
+  }
   if (window.WishboardStore) {
     state.wishes = await WishboardStore.loadWishes(token);
     if (token && !WishboardStore.getParentToken()) {
@@ -615,7 +737,7 @@ async function undoGrant(wishId) {
   const wish = state.wishes.find((w) => w.id === wishId);
   if (!wish || !wish.grant || !canUndoGrant(wish)) return;
   try {
-    await WishboardStore.undoGrant(wishId, isParentUnlocked() ? WishboardStore.getParentToken() : null);
+    await WishboardStore.undoGrant(wishId);
     if (!WishboardStore.isShared()) {
       wish.grant = null;
       persist();
@@ -1114,6 +1236,8 @@ function cacheEls() {
   els.btnPrint = $('btn-print');
   els.btnChangePin = $('btn-change-pin');
   els.btnClearAll = $('btn-clear-all');
+  els.btnFamily = $('btn-family');
+  els.composer = $('composer');
   els.importFile = $('import-file');
   els.editDialog = $('edit-dialog');
   els.editForm = $('edit-form');
@@ -1209,6 +1333,13 @@ function bindEvents() {
     if (file) importWithChoice(file);
   });
   if (els.btnClearAll) els.btnClearAll.addEventListener('click', requestClearAll);
+  if (els.btnFamily) {
+    els.btnFamily.addEventListener('click', () => {
+      WishboardStore.setPreferLocal(false);
+      window.history.replaceState(null, '', window.location.pathname + '#family');
+      window.location.reload();
+    });
+  }
   if (els.editForm) {
     els.editForm.addEventListener('submit', onEditSubmit);
     els.editWish.addEventListener('input', updateCharCounts);
@@ -1237,12 +1368,25 @@ async function init() {
   startSnow();
   tickCountdown();
   setInterval(tickCountdown, 1000);
+  const route = window.WishboardLinks
+    ? WishboardLinks.parseRoute(window.location)
+    : { view: 'board' };
   const started = window.WishboardStore
-    ? await WishboardStore.init()
+    ? await WishboardStore.init(route)
     : { mode: 'local', ready: true };
   state.mode = started.mode;
   state.syncReady = started.ready;
-  state.syncError = started.error || null;
+  state.syncError = started.mode === 'legacy' ? null : (started.error || null);
+  if (started.mode !== 'local' && window.WishboardFamily) {
+    render();
+    await WishboardFamily.init({
+      openDialog,
+      closeDialog,
+      openConfirm,
+      reloadBoard: reloadCloudBoard,
+    }, route);
+    return;
+  }
   const token = window.WishboardStore ? WishboardStore.getParentToken() : null;
   if (token) {
     state.parent = true;
@@ -1259,6 +1403,15 @@ async function init() {
   render();
 }
 
+async function reloadCloudBoard() {
+  WishboardStore.unsubscribe();
+  state.filter = 'all';
+  state.wishes = [];
+  if (els.kidName) els.kidName.value = '';
+  await refreshWishes();
+  WishboardStore.subscribe(() => { refreshWishes(); });
+}
+
 window.Wishboard = {
   validateWishFields,
   findProfanity,
@@ -1269,6 +1422,8 @@ window.Wishboard = {
   refreshWishes,
   openEdit,
   requestClearAll,
+  canPinWish,
+  canGrantWish,
   disableCooldowns() {
     if (window.WishboardStore) WishboardStore.disableCooldowns();
   },

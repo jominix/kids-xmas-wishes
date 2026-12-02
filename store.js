@@ -1,5 +1,10 @@
 'use strict';
 
+// Store facade. Three modes:
+//   local:  wishes in this browser, gentle PIN lock (no account needed)
+//   cloud:  private family boards on Supabase (004_multi_family.sql)
+//   legacy: Supabase still on the old single board; read-only until the
+//           grown-up runs 004 in the SQL Editor
 (function (global) {
   const COOLDOWN = { wish: 15000, grant: 8000 };
   const COOLDOWN_KEY = 'xmas-wishboard-cooldown-v1';
@@ -7,12 +12,17 @@
   const LOCAL_WISHES = 'xmas-wishboard-wishes-v1';
   const LOCAL_PIN = 'xmas-wishboard-pin-v1';
   const PARENT_TOKEN_KEY = 'xmas-wishboard-parent-token-v1';
+  const MODE_KEY = 'xmas-wishboard-mode-v2';
+  const BOARD_KEY = 'xmas-wishboard-board-v2';
 
   let skipCooldown = false;
-  let client = null;
   let mode = 'local';
-  let channel = null;
-  let changeTimer = null;
+  let cloud = null;
+  let user = null;
+  let boards = [];
+  let board = null;
+  let unsubscribeFn = null;
+  let cloudAvailable = false;
 
   function loadJson(key, fallback) {
     try {
@@ -59,58 +69,6 @@
       256,
     );
     return bufToHex(bits);
-  }
-
-  function getSharedConfig() {
-    const c = global.WISHBOARD_CONFIG || {};
-    const url = String(c.supabaseUrl || '').trim();
-    const key = String(c.supabaseAnonKey || '').trim();
-    if (!url || !key) return null;
-    if (!/^https:\/\//i.test(url) || key.length < 20) return null;
-    return { url, key };
-  }
-
-  function rpcMessage(error) {
-    if (isSchemaMissing(error)) {
-      return 'The shared board database is not set up yet, so this browser is using device-only storage.';
-    }
-    const raw = (error && (error.message || error.error_description || error.details)) || 'Something went wrong.';
-    return String(raw)
-      .replace(/^.*rpc/i, '')
-      .replace(/^[A-Z]{1,5}\d+:\s*/, '')
-      .replace(/^Error:\s*/i, '')
-      .trim() || 'Something went wrong.';
-  }
-
-  function isSchemaMissing(error) {
-    if (!error) return false;
-    const code = String(error.code || '');
-    const msg = String(error.message || error.details || error.hint || '');
-    return code === 'PGRST202' || code === 'PGRST205' || /Could not find the (table|function) /i.test(msg);
-  }
-
-  function isMissingFunction(error, name) {
-    if (!error) return false;
-    const code = String(error.code || '');
-    const msg = String(error.message || error.details || error.hint || '');
-    const missing = code === 'PGRST202' || /Could not find the function /i.test(msg);
-    if (!missing) return false;
-    if (!name) return true;
-    return msg.toLowerCase().indexOf(String(name).toLowerCase()) !== -1;
-  }
-
-  function needsMigration(error) {
-    return isMissingFunction(error, 'parent_update_wish')
-      || isMissingFunction(error, 'parent_clear_wishes');
-  }
-
-  function throwRpc(error) {
-    const message = needsMigration(error)
-      ? 'Ask the grown-up to run the update in Supabase'
-      : rpcMessage(error);
-    const err = new Error(message);
-    err.cause = error;
-    throw err;
   }
 
   function cooldownError(kind) {
@@ -231,114 +189,62 @@
     },
   };
 
-  const sharedApi = {
-    async rpc(name, args) {
-      const { data, error } = await client.rpc(name, args);
-      if (error) throwRpc(error);
-      return data;
-    },
-    async loadWishes(parentToken) {
-      if (parentToken) {
-        try {
-          const rows = await this.rpc('parent_board', { p_token: parentToken });
-          return (rows || []).map(normalizeWish);
-        } catch (err) {
-          if (/locked|PIN|session/i.test(err.message)) {
-            sessionStorage.removeItem(PARENT_TOKEN_KEY);
-            const rows = await this.rpc('list_wishes', {});
-            return (rows || []).map(normalizeWish);
-          }
-          throw err;
-        }
-      }
-      const rows = await this.rpc('list_wishes', {});
-      return (rows || []).map(normalizeWish);
-    },
-    async addWish(data) {
-      const row = await this.rpc('add_wish', {
-        p_name: data.name.trim(),
-        p_age: data.age === '' || data.age == null ? null : Number(data.age),
-        p_wish: data.wish.trim(),
-        p_why: (data.why || '').trim() || '',
-        p_avatar: data.avatar,
-      });
-      return normalizeWish(row);
-    },
-    async grantWish(wishId, grantedBy, note) {
-      const token = await this.rpc('grant_wish', {
-        p_wish_id: wishId,
-        p_granted_by: grantedBy,
-        p_note: note,
-      });
-      return token;
-    },
-    async undoGrant(wishId, token, parentToken) {
-      if (parentToken) {
-        await this.rpc('parent_undo_grant', { p_token: parentToken, p_wish_id: wishId });
-        return;
-      }
-      await this.rpc('undo_grant', { p_wish_id: wishId, p_undo_token: token });
-    },
-    async deleteWish(wishId, parentToken) {
-      await this.rpc('parent_delete_wish', { p_token: parentToken, p_wish_id: wishId });
-    },
-    async hideWish(wishId, hidden, parentToken) {
-      await this.rpc('parent_hide_wish', { p_token: parentToken, p_wish_id: wishId, p_hidden: hidden });
-    },
-    async markReceived(wishId, received, parentToken) {
-      await this.rpc('parent_mark_received', { p_token: parentToken, p_wish_id: wishId, p_received: received });
-    },
-    async updateWish(wishId, data, parentToken) {
-      const row = await this.rpc('parent_update_wish', {
-        p_token: parentToken,
-        p_wish_id: wishId,
-        p_name: data.name.trim(),
-        p_age: data.age === '' || data.age == null ? null : Number(data.age),
-        p_wish: data.wish.trim(),
-        p_why: (data.why || '').trim() || '',
-        p_avatar: data.avatar,
-      });
-      return normalizeWish(row);
-    },
-    async clearWishes(parentToken) {
-      await this.rpc('parent_clear_wishes', { p_token: parentToken });
-    },
-    async hasPin() {
-      return Boolean(await this.rpc('has_parent_pin', {}));
-    },
-    async setPin(pin) {
-      return this.rpc('set_parent_pin', { p_pin: pin });
-    },
-    async unlock(pin) {
-      return this.rpc('unlock_parent', { p_pin: pin });
-    },
-    async changePin(pin, parentToken) {
-      await this.rpc('change_parent_pin', { p_token: parentToken, p_new_pin: pin });
-    },
-    subscribe(onChange) {
-      if (!client || channel) return;
-      channel = client
-        .channel('wishboard-wishes')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'wishes' }, () => {
-          clearTimeout(changeTimer);
-          changeTimer = setTimeout(onChange, 150);
-        })
-        .subscribe();
-    },
-    unsubscribe() {
-      if (channel && client) {
-        client.removeChannel(channel);
-        channel = null;
-      }
-    },
-  };
+
+  function getSharedConfig() {
+    const c = global.WISHBOARD_CONFIG || {};
+    const url = String(c.supabaseUrl || '').trim();
+    const key = String(c.supabaseAnonKey || '').trim();
+    if (!url || !key) return null;
+    if (!/^https:\/\//i.test(url) || key.length < 20) return null;
+    return { url, key };
+  }
+
+  function requireCloud() {
+    if (mode === 'legacy') throw new Error(global.WishboardCloud.UPDATE_NEEDED);
+    if (mode !== 'cloud' || !board) throw new Error('Please open a family board first.');
+    return cloud;
+  }
+
+  function pickBoard(list, preferredId) {
+    const wanted = preferredId || localStorage.getItem(BOARD_KEY);
+    return list.find((b) => b.board_id === wanted) || list[0] || null;
+  }
+
+  function wantsCloud(route) {
+    if (!route) return false;
+    return route.view !== 'board' || route.authTokens || route.authCode || route.tokenHash || route.authError;
+  }
 
   const Store = {
     get mode() {
       return mode;
     },
+    get cloud() {
+      return cloud;
+    },
+    get user() {
+      return user;
+    },
+    get boards() {
+      return boards;
+    },
+    get board() {
+      return board;
+    },
+    get cloudAvailable() {
+      return cloudAvailable;
+    },
     isShared() {
-      return mode === 'shared';
+      return mode === 'cloud' || mode === 'legacy';
+    },
+    isReadOnly() {
+      return mode === 'legacy';
+    },
+    role() {
+      return mode === 'cloud' && board ? board.role : null;
+    },
+    isSignedInWithEmail() {
+      return Boolean(user && cloud && !cloud.isAnonymous(user));
     },
     disableCooldowns() {
       skipCooldown = true;
@@ -346,49 +252,116 @@
     canUndo(wishId) {
       return canUndoLocally(wishId);
     },
-    async init() {
+    setPreferLocal(on) {
+      if (on) localStorage.setItem(MODE_KEY, 'local');
+      else localStorage.removeItem(MODE_KEY);
+    },
+
+    async init(route) {
       const config = getSharedConfig();
       const lib = global.supabase && global.supabase.createClient;
-      if (config && lib) {
-        try {
-          client = global.supabase.createClient(config.url, config.key, {
-            auth: { persistSession: false, autoRefreshToken: false },
-          });
-          await sharedApi.rpc('has_parent_pin', {});
-          mode = 'shared';
-          return { mode, ready: true };
-        } catch (err) {
-          console.warn('Shared board is not ready, using this device only.', err);
-          mode = 'local';
-          client = null;
-          return { mode, ready: false, error: rpcMessage(err) };
-        }
-      }
       mode = 'local';
-      if (config && !lib) {
-        return { mode, ready: false, error: 'The shared board library did not load.' };
+      if (!config) return { mode, ready: true };
+      if (!lib || !global.WishboardCloud) {
+        return { mode, ready: false, error: 'The shared board library did not load, so this browser is using device-only storage.' };
       }
-      return { mode, ready: true };
+      cloudAvailable = true;
+      const preferLocal = localStorage.getItem(MODE_KEY) === 'local' && !wantsCloud(route);
+      if (preferLocal) return { mode, ready: true, preferLocal: true };
+
+      const client = global.supabase.createClient(config.url, config.key, {
+        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' },
+      });
+      cloud = global.WishboardCloud.createCloud(client);
+      let authError = route && route.authError ? route.authError : null;
+      try {
+        await cloud.handleRedirect(route || {});
+      } catch (err) {
+        authError = err.message;
+      }
+      try {
+        await cloud.version();
+      } catch (err) {
+        if (err.updateNeeded && await cloud.legacyAvailable()) {
+          mode = 'legacy';
+          return { mode, ready: true, error: global.WishboardCloud.UPDATE_NEEDED };
+        }
+        console.warn('Shared board is not ready, using this device only.', err);
+        cloud = null;
+        cloudAvailable = false;
+        return { mode: 'local', ready: false, error: err.message };
+      }
+      mode = 'cloud';
+      await this.refreshSession();
+      return { mode, ready: true, authError };
     },
+
+    async refreshSession(preferredBoardId) {
+      if (!cloud) return;
+      user = await cloud.getUser();
+      boards = user ? await cloud.myBoards() : [];
+      this.selectBoard(pickBoard(boards, preferredBoardId));
+    },
+
+    selectBoard(next) {
+      if (unsubscribeFn) {
+        unsubscribeFn();
+        unsubscribeFn = null;
+      }
+      board = next || null;
+      if (board) localStorage.setItem(BOARD_KEY, board.board_id);
+    },
+
+    async signOut() {
+      this.selectBoard(null);
+      if (cloud) await cloud.signOut();
+      user = null;
+      boards = [];
+      localStorage.removeItem(BOARD_KEY);
+    },
+
+    async createBoard(name, parentName) {
+      const res = await cloud.createBoard(name, parentName);
+      await this.refreshSession(res.board_id);
+      return res;
+    },
+    async joinBoard(code, role, firstName) {
+      await cloud.ensureSession();
+      const res = await cloud.joinBoard(code, role, firstName);
+      await this.refreshSession(res.board_id);
+      return res;
+    },
+    async claimBoard(code, displayName) {
+      const res = await cloud.claimBoard(code, displayName);
+      await this.refreshSession(res.board_id);
+      return res;
+    },
+
     getParentToken() {
-      if (mode !== 'shared') return sessionStorage.getItem(PARENT_TOKEN_KEY) === 'local' ? 'local' : sessionStorage.getItem(PARENT_TOKEN_KEY);
+      if (mode !== 'local') return null;
       return sessionStorage.getItem(PARENT_TOKEN_KEY);
     },
     setParentToken(token) {
       if (token) sessionStorage.setItem(PARENT_TOKEN_KEY, token);
       else sessionStorage.removeItem(PARENT_TOKEN_KEY);
     },
-    async loadWishes(parentToken) {
-      if (mode === 'shared') return sharedApi.loadWishes(parentToken);
+
+    async loadWishes() {
+      if (mode === 'legacy') return cloud.legacyWishes();
+      if (mode === 'cloud') return board ? cloud.wishes(board.board_id) : [];
       return localApi.loadWishes();
     },
     async addWish(data, existing, options) {
       const bypass = options && options.bypassCooldown;
       const blocked = bypass ? null : cooldownError('wish');
       if (blocked) throw new Error(blocked);
-      const wish = mode === 'shared'
-        ? await sharedApi.addWish(data)
-        : await localApi.addWish(data, existing);
+      let wish;
+      if (mode === 'local') {
+        wish = await localApi.addWish(data, existing);
+      } else {
+        const id = await requireCloud().addWish(board.board_id, data);
+        wish = Object.assign({ id }, data);
+      }
       if (!bypass) stampCooldown('wish');
       return wish;
     },
@@ -396,23 +369,24 @@
       const blocked = cooldownError('grant');
       if (blocked) throw new Error(blocked);
       let token = uid();
-      if (mode === 'shared') {
-        token = await sharedApi.grantWish(wishId, grantedBy, note);
+      if (mode !== 'local') {
+        token = await requireCloud().grantWish(wishId, grantedBy, note);
+      } else {
+        rememberMyGrant(wishId, token);
       }
-      rememberMyGrant(wishId, token);
       stampCooldown('grant');
       return token;
     },
-    async undoGrant(wishId, parentToken) {
-      const token = tokenForWish(wishId);
-      if (mode === 'shared') {
-        await sharedApi.undoGrant(wishId, token, parentToken || null);
+    async undoGrant(wishId) {
+      if (mode !== 'local') {
+        await requireCloud().undoGrant(wishId);
+        return;
       }
-      forgetMyGrant(wishId, token);
+      forgetMyGrant(wishId, tokenForWish(wishId));
     },
     async deleteWish(wishId, parentToken, existing) {
-      if (mode === 'shared') {
-        await sharedApi.deleteWish(wishId, parentToken);
+      if (mode !== 'local') {
+        await requireCloud().deleteWish(wishId);
         return existing.filter((w) => w.id !== wishId);
       }
       const next = global.WishboardOps.deleteWishFromList(existing, wishId);
@@ -420,27 +394,23 @@
       return next;
     },
     async hideWish(wishId, hidden, parentToken, existing) {
-      if (mode === 'shared') {
-        await sharedApi.hideWish(wishId, hidden, parentToken);
-        return existing.map((w) => (w.id === wishId ? Object.assign({}, w, { hidden }) : w));
-      }
+      if (mode !== 'local') await requireCloud().setHidden(wishId, hidden);
       const next = existing.map((w) => (w.id === wishId ? Object.assign({}, w, { hidden }) : w));
-      await localApi.saveWishes(next);
+      if (mode === 'local') await localApi.saveWishes(next);
       return next;
     },
     async updateWish(wishId, data, parentToken, existing) {
-      const ops = global.WishboardOps;
-      if (mode === 'shared') {
-        const updated = await sharedApi.updateWish(wishId, data, parentToken);
-        return existing.map((w) => (w.id === wishId ? Object.assign({}, w, updated) : w));
+      if (mode !== 'local') {
+        await requireCloud().updateWish(wishId, data);
+        return existing;
       }
-      const next = ops.updateWishInList(existing, wishId, data);
+      const next = global.WishboardOps.updateWishInList(existing, wishId, data);
       await localApi.saveWishes(next);
       return next;
     },
-    async clearWishes(parentToken) {
-      if (mode === 'shared') {
-        await sharedApi.clearWishes(parentToken);
+    async clearWishes() {
+      if (mode !== 'local') {
+        await requireCloud().clearWishes(board.board_id);
         return [];
       }
       const next = global.WishboardOps.clearWishList();
@@ -449,40 +419,49 @@
     },
     async markReceived(wishId, received, parentToken, existing) {
       const receivedAt = received ? new Date().toISOString() : null;
-      if (mode === 'shared') {
-        await sharedApi.markReceived(wishId, received, parentToken);
-        return existing.map((w) => (w.id === wishId ? Object.assign({}, w, { received, receivedAt }) : w));
-      }
+      if (mode !== 'local') await requireCloud().markReceived(wishId, received);
       const next = existing.map((w) => (w.id === wishId ? Object.assign({}, w, { received, receivedAt }) : w));
-      await localApi.saveWishes(next);
+      if (mode === 'local') await localApi.saveWishes(next);
       return next;
+    },
+    async setPublic(wishId, share) {
+      await requireCloud().setPublic(wishId, share);
+    },
+    async reviewPublic(wishId, approve) {
+      await requireCloud().reviewPublic(wishId, approve);
     },
     async saveLocal(list) {
       if (mode === 'local') await localApi.saveWishes(list);
     },
     async hasPin() {
-      if (mode === 'shared') return sharedApi.hasPin();
-      return localApi.hasPin();
+      return mode === 'local' ? localApi.hasPin() : false;
     },
     async setPin(pin) {
-      const token = mode === 'shared' ? await sharedApi.setPin(pin) : await localApi.setPin(pin);
+      const token = await localApi.setPin(pin);
       this.setParentToken(token);
       return token;
     },
     async unlock(pin) {
-      const token = mode === 'shared' ? await sharedApi.unlock(pin) : await localApi.unlock(pin);
+      const token = await localApi.unlock(pin);
       this.setParentToken(token);
       return token;
     },
-    async changePin(pin, parentToken) {
-      if (mode === 'shared') await sharedApi.changePin(pin, parentToken);
-      else await localApi.changePin(pin);
+    async changePin(pin) {
+      await localApi.changePin(pin);
     },
     subscribe(onChange) {
-      if (mode === 'shared') sharedApi.subscribe(onChange);
+      if (mode !== 'cloud' || !board || unsubscribeFn) return;
+      try {
+        unsubscribeFn = cloud.subscribe(board.board_id, onChange);
+      } catch (err) {
+        console.warn('Live updates are off for now.', err);
+      }
     },
     unsubscribe() {
-      sharedApi.unsubscribe();
+      if (unsubscribeFn) {
+        unsubscribeFn();
+        unsubscribeFn = null;
+      }
     },
   };
 

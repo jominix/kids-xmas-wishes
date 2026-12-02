@@ -3,9 +3,11 @@
   "private": true,
   "description": "Kid-friendly Christmas wish board",
   "scripts": {
-    "test": "node --test tests/validation.test.js",
+    "test": "node --test tests/validation.test.js tests/client.test.js",
     "test:sql": "bash tests/rpc.test.sh",
-    "test:ui": "node tests/ui-local.mjs",
-    "test:all": "npm test && npm run test:sql && npm run test:ui"
+    "test:ui": "node tests/ui-local.mjs && node tests/ui-cloud.mjs",
+    "test:all": "npm test && npm run test:sql && npm run test:ui",
+    "build:schema": "node scripts/build-schema.mjs",
+    "check:schema": "node scripts/build-schema.mjs --check"
   }
 }

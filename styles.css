@@ -242,6 +242,7 @@ h1 {
 input[type="text"],
 input[type="number"],
 input[type="password"],
+input[type="email"],
 textarea {
   width: 100%;
   font: inherit;
@@ -671,6 +672,201 @@ textarea:focus {
   background: #5c4a1a;
 }
 
+/* Family boards (v2) */
+[hidden] {
+  display: none !important;
+}
+
+.board-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 16px;
+  margin: 14px auto 0;
+  padding: 10px 14px;
+  max-width: 760px;
+  border-radius: var(--radius);
+  background: rgba(255, 246, 232, 0.1);
+  border: 1px solid rgba(248, 231, 176, 0.35);
+}
+
+.board-bar-info {
+  margin: 0;
+  color: var(--gold-soft);
+  font-weight: 700;
+}
+
+.board-bar-info strong {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  color: #fff;
+}
+
+.board-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+.board-bar .btn-ghost {
+  color: var(--gold-soft);
+  border-color: rgba(248, 231, 176, 0.45);
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.board-bar .btn-ghost:hover {
+  background: rgba(255, 246, 232, 0.12);
+}
+
+.gate h3,
+.admin-section h3 {
+  font-family: var(--font-display);
+  margin: 0 0 6px;
+  color: var(--holly);
+}
+
+.gate h4 {
+  margin: 14px 0 6px;
+  font-family: var(--font-display);
+}
+
+.gate-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.gate-card {
+  background: #fff;
+  border: 1px solid rgba(232, 195, 106, 0.55);
+  border-radius: 16px;
+  padding: 16px;
+  margin-top: 12px;
+}
+
+.gate-grid .gate-card {
+  margin-top: 0;
+}
+
+.gate-board-list,
+.admin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gate-board-row,
+.admin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px dashed #e3d6b8;
+}
+
+.gate-board-name,
+.admin-row-name {
+  font-weight: 800;
+  flex: 1 1 160px;
+}
+
+.admin-row-status {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.gate-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 16px;
+}
+
+.gate-links a.btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.role-field {
+  border: none;
+  padding: 0;
+  margin: 4px 0 12px;
+}
+
+.role-field legend {
+  font-weight: 800;
+  margin-bottom: 6px;
+}
+
+.role-option {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  font-weight: 700;
+}
+
+.role-option input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--berry);
+}
+
+.admin-modal {
+  width: min(640px, calc(100% - 24px));
+  max-height: calc(100vh - 32px);
+}
+
+.admin-section {
+  padding: 12px 0;
+  border-top: 1px solid #ead9b0;
+}
+
+.share-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.share-row input {
+  flex: 1 1 220px;
+  font: inherit;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 2px solid #d8c9a6;
+  background: #fff;
+}
+
+.admin-role {
+  font: inherit;
+  padding: 8px;
+  border-radius: 10px;
+  border: 2px solid #d8c9a6;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  word-break: break-all;
+}
+
+.badge.community-badge {
+  background: #1d4f7a;
+}
+
+.community-hint {
+  margin-top: 0;
+}
+
+
 @media (max-width: 640px) {
   .composer, .board-section, .site-footer {
     padding: 18px 14px 20px;
@@ -724,4 +920,9 @@ textarea:focus {
   #print-dialog::backdrop {
     display: none;
   }
+}
+
+body[data-view="gate"] .footer-actions,
+body[data-view="community"] .footer-actions {
+  display: none;
 }
