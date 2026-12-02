@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Apply schema.sql plus the parent edit/delete migration on a throwaway
-# Postgres database and exercise the parent RPCs with SQL.
+# Exercise parent RPCs on throwaway databases that mimic Supabase: pgcrypto
+# is installed only in the extensions schema, not in public.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCHEMA="$ROOT/supabase/schema.sql"
-MIGRATION="$ROOT/supabase/migrations/002_parent_edit_delete.sql"
+MIGRATION_002="$ROOT/supabase/migrations/002_parent_edit_delete.sql"
+MIGRATION_003="$ROOT/supabase/migrations/003_fix_pgcrypto_schema.sql"
+FIXTURE_ORIGINAL="$ROOT/tests/fixtures/schema-original-unqualified.sql"
+FIXTURE_WITH_002="$ROOT/tests/fixtures/schema-with-002-unqualified.sql"
+ASSERTIONS="$ROOT/tests/rpc-assertions.sql"
 
 if ! command -v psql >/dev/null 2>&1; then
   echo "SKIP: psql is not installed; SQL RPC tests were not run."
@@ -19,42 +23,46 @@ if [ -z "${DATABASE_URL:-}" ]; then
   fi
 fi
 
-PSQL=(psql --no-psqlrc -v ON_ERROR_STOP=1 -X)
-if [ -n "${DATABASE_URL:-}" ]; then
-  PSQL+=("$DATABASE_URL")
-fi
-
 ADMIN_DB="${ADMIN_DATABASE_URL:-${DATABASE_URL:-postgres}}"
-DB_NAME="${TEST_DATABASE_NAME:-wishboard_rpc_test}"
+BASE_URL="${DATABASE_URL:-}"
 
-# Create a throwaway database when we can connect as a superuser/createdb role.
-if [ -z "${SKIP_CREATE_DB:-}" ]; then
-  drop_sql="SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${DB_NAME}' AND pid <> pg_backend_pid();"
-  # Best-effort drop; ignore if the role cannot do it and TEST_DATABASE_NAME already exists.
-  psql --no-psqlrc -X -v ON_ERROR_STOP=0 "$ADMIN_DB" -c "$drop_sql" >/dev/null 2>&1 || true
-  psql --no-psqlrc -X -v ON_ERROR_STOP=0 "$ADMIN_DB" -c "DROP DATABASE IF EXISTS ${DB_NAME};" >/dev/null 2>&1 || true
-  if psql --no-psqlrc -X -v ON_ERROR_STOP=1 "$ADMIN_DB" -c "CREATE DATABASE ${DB_NAME};" >/dev/null 2>&1; then
-    if [ -n "${DATABASE_URL:-}" ]; then
-      # Rewrite the path of DATABASE_URL to the throwaway database.
-      export DATABASE_URL="$(python3 - << PY
+url_for_db() {
+  local name="$1"
+  if [ -n "$BASE_URL" ]; then
+    python3 - "$BASE_URL" "$name" << 'PY'
 from urllib.parse import urlparse, urlunparse
-import os
-u = urlparse(os.environ['DATABASE_URL'])
-print(urlunparse(u._replace(path='/${DB_NAME}')))
+import sys
+u = urlparse(sys.argv[1])
+print(urlunparse(u._replace(path='/' + sys.argv[2])))
 PY
-)"
-      PSQL=(psql --no-psqlrc -v ON_ERROR_STOP=1 -X "$DATABASE_URL")
-    else
-      PSQL=(psql --no-psqlrc -v ON_ERROR_STOP=1 -X -d "$DB_NAME")
-    fi
-    echo "Using throwaway database ${DB_NAME}"
-  else
-    echo "Could not create ${DB_NAME}; running against the current database."
   fi
-fi
+}
 
-# Minimal stand-ins so schema.sql can run outside a full Supabase project.
-"${PSQL[@]}" << 'SQL'
+drop_db() {
+  local name="$1"
+  psql --no-psqlrc -X -v ON_ERROR_STOP=0 "$ADMIN_DB" -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${name}' AND pid <> pg_backend_pid();" >/dev/null 2>&1 || true
+  psql --no-psqlrc -X -v ON_ERROR_STOP=0 "$ADMIN_DB" -c "DROP DATABASE IF EXISTS ${name};" >/dev/null 2>&1 || true
+}
+
+create_db() {
+  local name="$1"
+  drop_db "$name"
+  psql --no-psqlrc -X -v ON_ERROR_STOP=1 "$ADMIN_DB" -c "CREATE DATABASE ${name};" >/dev/null
+}
+
+psql_db() {
+  local name="$1"
+  shift
+  if [ -n "$BASE_URL" ]; then
+    psql --no-psqlrc -v ON_ERROR_STOP=1 -X "$(url_for_db "$name")" "$@"
+  else
+    psql --no-psqlrc -v ON_ERROR_STOP=1 -X -d "$name" "$@"
+  fi
+}
+
+prepare_mimic() {
+  local name="$1"
+  psql_db "$name" << 'SQL'
 create schema if not exists auth;
 create or replace function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
 do $$
@@ -66,121 +74,94 @@ begin
     create role authenticated nologin;
   end if;
 end $$;
-SQL
 
-echo "Applying schema.sql..."
-"${PSQL[@]}" -f "$SCHEMA"
-echo "Re-applying 002_parent_edit_delete.sql (idempotency check)..."
-"${PSQL[@]}" -f "$MIGRATION"
-"${PSQL[@]}" -f "$MIGRATION"
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
 
-echo "Running RPC assertions..."
-"${PSQL[@]}" << 'SQL'
+-- Fail the test if pgcrypto leaked into public (this must mimic Supabase).
 do $$
-declare
-  v_token uuid;
-  v_bad uuid := gen_random_uuid();
-  v_wish public.wishes;
-  v_updated public.wishes;
-  v_grant uuid;
-  v_count integer;
-  v_grants integer;
 begin
-  -- Set a PIN only on this throwaway database, never on the live project.
-  v_token := public.set_parent_pin('2468');
-
-  v_wish := public.add_wish('Alex', 8, 'a paper kite', 'to fly in the park', '⭐');
-  perform public.add_wish('Bea', 7, 'paints', '', '🎀');
-  v_grant := public.grant_wish(v_wish.id, 'Sam', 'I will wrap it');
-
-  begin
-    perform public.parent_update_wish(v_bad, v_wish.id, 'Alex', 8, 'a red kite', '', '⭐');
-    raise exception 'expected wrong token to be rejected';
-  exception
-    when others then
-      if SQLERRM not like 'Parent mode is locked%' then
-        raise;
-      end if;
-  end;
-
-  begin
-    perform public.parent_update_wish(v_token, v_wish.id, '', 8, 'a red kite', '', '⭐');
-    raise exception 'expected empty name to be rejected';
-  exception
-    when others then
-      if SQLERRM not like 'Please add a first name or nickname.%' then
-        raise;
-      end if;
-  end;
-
-  begin
-    perform public.parent_update_wish(v_token, v_wish.id, 'Alex the Great King', 8, 'a red kite', '', '⭐');
-    raise exception 'expected long name to be rejected';
-  exception
-    when others then
-      if SQLERRM not like 'Please use a first name or nickname only%' then
-        raise;
-      end if;
-  end;
-
-  begin
-    perform public.parent_update_wish(v_token, v_wish.id, 'Alex', 99, 'a red kite', '', '⭐');
-    raise exception 'expected bad age to be rejected';
-  exception
-    when others then
-      if SQLERRM not like 'Age, if you add one%' then
-        raise;
-      end if;
-  end;
-
-  v_updated := public.parent_update_wish(v_token, v_wish.id, 'Alexa', 9, 'a red kite', 'I lost the last one', '🦌');
-  if v_updated.name <> 'Alexa' or v_updated.age <> 9 or v_updated.wish <> 'a red kite'
-     or v_updated.why <> 'I lost the last one' or v_updated.avatar <> '🦌' then
-    raise exception 'update did not persist the new fields: %', v_updated;
+  if exists (
+    select 1
+    from pg_extension e
+    join pg_namespace n on n.oid = e.extnamespace
+    where e.extname = 'pgcrypto' and n.nspname = 'public'
+  ) or exists (
+    select 1
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname in ('crypt', 'gen_salt')
+  ) then
+    raise exception 'pgcrypto must be installed only in the extensions schema';
   end if;
-  if v_updated.is_granted is not true then
-    raise exception 'editing a granted wish should keep the grant';
-  end if;
-
-  -- Hide already existed; confirm it still works.
-  perform public.parent_hide_wish(v_token, v_wish.id, true);
-  if not (select hidden from public.wishes where id = v_wish.id) then
-    raise exception 'hide did not set hidden = true';
-  end if;
-  perform public.parent_hide_wish(v_token, v_wish.id, false);
-
-  perform public.parent_delete_wish(v_token, v_wish.id);
-  if exists (select 1 from public.wishes where id = v_wish.id) then
-    raise exception 'delete left the wish in place';
-  end if;
-  if exists (select 1 from public.grants where wish_id = v_wish.id) then
-    raise exception 'delete left a grants row behind';
-  end if;
-
-  begin
-    perform public.parent_delete_wish(v_token, v_wish.id);
-    raise exception 'expected missing wish delete to fail';
-  exception
-    when others then
-      if SQLERRM not like 'That wish could not be found.%' then
-        raise;
-      end if;
-  end;
-
-  v_count := public.parent_clear_wishes(v_token);
-  if v_count < 1 then
-    raise exception 'clear should remove remaining wishes, got %', v_count;
-  end if;
-  if exists (select 1 from public.wishes) then
-    raise exception 'clear left wishes behind';
-  end if;
-  select count(*) into v_grants from public.grants;
-  if v_grants <> 0 then
-    raise exception 'clear left grants behind';
-  end if;
-
-  raise notice 'RPC tests passed';
 end $$;
 SQL
+}
+
+expect_gen_salt_error() {
+  local name="$1"
+  local out
+  set +e
+  out="$(psql_db "$name" -c "select public.set_parent_pin('2468');" 2>&1)"
+  local status=$?
+  set -e
+  if [ "$status" -eq 0 ]; then
+    echo "Expected set_parent_pin to fail with missing gen_salt, but it succeeded:"
+    echo "$out"
+    exit 1
+  fi
+  if ! grep -qi 'gen_salt' <<<"$out"; then
+    echo "Expected a gen_salt error, got:"
+    echo "$out"
+    exit 1
+  fi
+  echo "Reproduced missing gen_salt error (as on Supabase)."
+}
+
+echo "=== Scenario A: original live schema (no 002), then 003 twice ==="
+create_db wishboard_rpc_upgrade
+echo "Using throwaway database wishboard_rpc_upgrade"
+prepare_mimic wishboard_rpc_upgrade
+psql_db wishboard_rpc_upgrade -f "$FIXTURE_ORIGINAL" >/dev/null
+expect_gen_salt_error wishboard_rpc_upgrade
+echo "Applying 003_fix_pgcrypto_schema.sql (first time)..."
+psql_db wishboard_rpc_upgrade -f "$MIGRATION_003" >/dev/null
+echo "Re-applying 003 (idempotency check)..."
+psql_db wishboard_rpc_upgrade -f "$MIGRATION_003" >/dev/null
+psql_db wishboard_rpc_upgrade -f "$ASSERTIONS"
+echo "Scenario A passed."
+drop_db wishboard_rpc_upgrade
+
+echo "=== Scenario B: original schema plus 002 already applied, then 003 twice ==="
+create_db wishboard_rpc_upgrade_002
+echo "Using throwaway database wishboard_rpc_upgrade_002"
+prepare_mimic wishboard_rpc_upgrade_002
+psql_db wishboard_rpc_upgrade_002 -f "$FIXTURE_WITH_002" >/dev/null
+expect_gen_salt_error wishboard_rpc_upgrade_002
+psql_db wishboard_rpc_upgrade_002 -f "$MIGRATION_003" >/dev/null
+psql_db wishboard_rpc_upgrade_002 -f "$MIGRATION_003" >/dev/null
+psql_db wishboard_rpc_upgrade_002 -f "$ASSERTIONS"
+echo "Scenario B passed."
+drop_db wishboard_rpc_upgrade_002
+
+echo "=== Scenario C: fresh install from current schema.sql only ==="
+create_db wishboard_rpc_fresh
+echo "Using throwaway database wishboard_rpc_fresh"
+prepare_mimic wishboard_rpc_fresh
+psql_db wishboard_rpc_fresh -f "$SCHEMA" >/dev/null
+psql_db wishboard_rpc_fresh -f "$ASSERTIONS"
+echo "Scenario C passed (002 and 003 are not required for a fresh setup)."
+drop_db wishboard_rpc_fresh
+
+echo "=== Scenario D: fresh schema.sql plus 002 (idempotent) ==="
+create_db wishboard_rpc_fresh_002
+echo "Using throwaway database wishboard_rpc_fresh_002"
+prepare_mimic wishboard_rpc_fresh_002
+psql_db wishboard_rpc_fresh_002 -f "$SCHEMA" >/dev/null
+psql_db wishboard_rpc_fresh_002 -f "$MIGRATION_002" >/dev/null
+psql_db wishboard_rpc_fresh_002 -f "$MIGRATION_002" >/dev/null
+psql_db wishboard_rpc_fresh_002 -f "$ASSERTIONS"
+echo "Scenario D passed."
+drop_db wishboard_rpc_fresh_002
 
 echo "SQL RPC tests passed."

@@ -10,8 +10,8 @@ Christmas Wish Board is a static HTML, CSS, and vanilla JavaScript site. There i
 - `board-ops.js`: pure list helpers for edit, delete, and clear-all. The localStorage path uses these so device-only mode matches the shared board.
 - `store.js`: data layer. Chooses shared Supabase RPCs or the localStorage fallback, handles parent session tokens, cooldowns, and realtime refresh.
 - `app.js`: UI only. Renders the board, dialogs, and parent mode controls, then calls `WishboardStore`.
-- `supabase/schema.sql`: full schema for a fresh project (tables, RLS, grants, and RPCs).
-- `supabase/migrations/`: additive, idempotent SQL for projects that already ran an earlier schema. Run new files in the Supabase SQL Editor. This repo cannot apply them, because there is no `service_role` key.
+- `supabase/schema.sql`: full schema for a fresh project (tables, RLS, grants, and RPCs). pgcrypto is created in the `extensions` schema, and PIN functions call `extensions.crypt` / `extensions.gen_salt`.
+- `supabase/migrations/`: additive, idempotent SQL for projects that already ran an earlier schema. Run new files in the Supabase SQL Editor. This repo cannot apply them, because there is no `service_role` key. On an existing project, `003_fix_pgcrypto_schema.sql` is the one file to run: it fixes the PIN functions and includes the parent edit, delete, and clear-all RPCs from 002, so 002 does not also need to be run.
 - `tests/`: Node unit tests for validation and local list helpers, a headless-browser check of the localStorage UI, and a SQL script that exercises parent RPCs on a throwaway Postgres database.
 
 ## Patterns

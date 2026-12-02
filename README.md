@@ -48,7 +48,7 @@ No Supabase or Firebase account is signed in on the project machine, and this wo
 
 1. Open [https://supabase.com](https://supabase.com) and create a free account (email sign-up is fine).
 2. Click **New project**. Pick an organisation, a project name such as `kids-xmas-wishes`, a strong database password (keep this private, it is not used by the website), and a region close to Australia if you can (Singapore or Sydney if it is offered). Use the Free plan. Wait until the project finishes setting up.
-3. In the project, open **SQL Editor**, start a new query, paste the whole contents of [`supabase/schema.sql`](supabase/schema.sql), and press **Run**. This creates the tables, Row Level Security policies, and the parent-PIN functions. If the project already has the original schema, run new files from [`supabase/migrations/`](supabase/migrations/) instead of pasting the whole schema again. For parent edit, delete cleanup, and clear-all, run [`supabase/migrations/002_parent_edit_delete.sql`](supabase/migrations/002_parent_edit_delete.sql).
+3. In the project, open **SQL Editor**, start a new query, paste the whole contents of [`supabase/schema.sql`](supabase/schema.sql), and press **Run**. This creates the tables, Row Level Security policies, and the parent-PIN functions. If the project already has the original schema, do not paste `schema.sql` again. Run [`supabase/migrations/003_fix_pgcrypto_schema.sql`](supabase/migrations/003_fix_pgcrypto_schema.sql) in the SQL Editor instead. That one file fixes Set parent PIN (pgcrypto lives in the `extensions` schema on Supabase) and adds parent edit, delete, and clear-all. You do not also need to run `002_parent_edit_delete.sql` if you run 003, even if 002 was never applied.
 4. Open **Project Settings > API**. Copy the **Project URL** and the **anon public** key. Do not copy the `service_role` key, and do not send that key in chat or commit it.
 5. Send those two values, or paste them into `config.js` like this and push to `main`:
 
@@ -102,7 +102,7 @@ npm run test:sql    # needs a local Postgres (or DATABASE_URL)
 npm run test:ui     # needs Google Chrome or Chromium
 ```
 
-`npm test` is a small Node test runner for validation and the local list helpers. The SQL script applies `schema.sql` and the parent edit/delete migration to a throwaway database, then checks PIN gating, updates, delete (including grant cleanup), and clear-all. The UI script opens the site in a headless browser, forces device-only mode, and checks parent edit, delete, and clear-all against `localStorage`. GitHub Actions runs the Node tests, the SQL tests (Postgres service), and the UI tests on each push.
+`npm test` is a small Node test runner for validation and the local list helpers. The SQL script uses throwaway databases that install pgcrypto only in the `extensions` schema, like Supabase. It reproduces the missing `gen_salt` error on the original schema, applies `003_fix_pgcrypto_schema.sql` twice, and also checks a fresh install from `schema.sql`. It covers PIN set, verify, and change, plus add, update, hide, delete, and clear-all. The UI script opens the site in a headless browser, forces device-only mode, and checks parent edit, delete, and clear-all against `localStorage`. GitHub Actions runs the Node tests, the SQL tests (Postgres service), and the UI tests on each push.
 
 ## License
 

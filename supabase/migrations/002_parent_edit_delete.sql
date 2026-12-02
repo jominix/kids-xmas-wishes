@@ -1,8 +1,15 @@
 -- Parent-mode edit, delete cleanup, and clear-all RPCs.
 -- Idempotent: safe to run more than once in the Supabase SQL Editor.
--- Run this in https://supabase.com/dashboard/project/taxvjwiovibvdyfxbhqv/sql/new
--- after the original schema.sql has already been applied.
--- This file does not set or change the parent PIN.
+-- On the live project, prefer 003_fix_pgcrypto_schema.sql instead: it includes
+-- these functions and also fixes the pgcrypto schema qualification so Set parent
+-- PIN works. This file does not set or change the parent PIN.
+--
+-- pgcrypto lives in the extensions schema on Supabase. Installing it here (if
+-- needed) keeps a later setup from putting it in public.
+
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+
 
 create or replace function public._prepare_wish(
   p_name text,

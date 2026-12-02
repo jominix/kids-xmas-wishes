@@ -1,12 +1,15 @@
 -- Christmas Wish Board schema for a free Supabase project.
 -- Run this once in the Supabase SQL Editor (Dashboard > SQL Editor > New query).
 -- Do not put the service_role key in the website. The anon key is public by design.
+-- pgcrypto is installed in the extensions schema, as on Supabase. PIN functions
+-- must call extensions.crypt and extensions.gen_salt, not the unqualified names.
 --
 -- Privacy: Secret Santa names and notes live in public.grants, which has no
 -- public SELECT policy. The public only sees wishes.is_granted. Parents read
 -- granter details through a PIN-protected RPC that issues a short session token.
 
-create extension if not exists pgcrypto;
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
 
 create table if not exists public.wishes (
   id uuid primary key default gen_random_uuid(),
@@ -376,7 +379,7 @@ begin
   end if;
 
   insert into public.parent_settings (id, pin_hash)
-  values (1, crypt(p_pin, gen_salt('bf', 10)));
+  values (1, extensions.crypt(p_pin, extensions.gen_salt('bf'::text, 10)));
 
   insert into public.parent_sessions (expires_at)
   values (now() + interval '8 hours')
@@ -417,7 +420,7 @@ begin
     raise exception 'No parent PIN is set yet.';
   end if;
 
-  if v_hash <> crypt(p_pin, v_hash) then
+  if v_hash <> extensions.crypt(p_pin, v_hash) then
     insert into public.pin_attempts (success) values (false);
     raise exception 'That PIN is not correct.';
   end if;
@@ -442,7 +445,7 @@ begin
     raise exception 'Please use a PIN of 4 to 8 digits.';
   end if;
   update public.parent_settings
-     set pin_hash = crypt(p_new_pin, gen_salt('bf', 10)),
+     set pin_hash = extensions.crypt(p_new_pin, extensions.gen_salt('bf'::text, 10)),
          updated_at = now()
    where id = 1;
 end;
