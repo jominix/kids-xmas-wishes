@@ -947,6 +947,19 @@ body[data-view="community"] .footer-actions {
   margin: 22px 0 8px;
 }
 
+.owner-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.owner-section-head h3 {
+  margin: 0;
+}
+
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));

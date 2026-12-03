@@ -1,18 +1,18 @@
--- Owner dashboard (005) assertions. Throwaway database only.
--- Run after 004 and 005, on a database that holds the legacy sample data
+-- Owner dashboard (005) and parents list (006) assertions. Throwaway database only.
+-- Run after 004, 005 and 006, on a database that holds the legacy sample data
 -- (3 wishes: one hidden, one received, one granted by 'Uncle Sam').
 \set ON_ERROR_STOP 1
 \ir helpers.sql
 
-insert into auth.users (id, email, is_anonymous) values
-  ('00000000-0000-0000-0000-00000000ad01', 'Owner@Example.test', false),
-  ('00000000-0000-0000-0000-00000000ad02', 'pat@example.test', false),
-  ('00000000-0000-0000-0000-00000000ad03', null, true),
-  ('00000000-0000-0000-0000-00000000ad04', null, true),
-  ('00000000-0000-0000-0000-00000000ad05', null, true),
-  ('00000000-0000-0000-0000-00000000ad06', null, true),
-  ('00000000-0000-0000-0000-00000000ad07', null, true),
-  ('00000000-0000-0000-0000-00000000ad08', null, true)
+insert into auth.users (id, email, is_anonymous, last_sign_in_at) values
+  ('00000000-0000-0000-0000-00000000ad01', 'Owner@Example.test', false, '2026-12-04 08:00:00+11'),
+  ('00000000-0000-0000-0000-00000000ad02', 'pat@example.test', false, '2026-12-01 09:00:00+11'),
+  ('00000000-0000-0000-0000-00000000ad03', null, true, null),
+  ('00000000-0000-0000-0000-00000000ad04', null, true, null),
+  ('00000000-0000-0000-0000-00000000ad05', null, true, null),
+  ('00000000-0000-0000-0000-00000000ad06', null, true, null),
+  ('00000000-0000-0000-0000-00000000ad07', null, true, null),
+  ('00000000-0000-0000-0000-00000000ad08', null, true, null)
 on conflict (id) do nothing;
 
 -- Carino board belongs to the owner (the assign helper is SQL Editor only).
@@ -92,6 +92,7 @@ begin
   perform test_data.expect_error('select public.admin_stats()', 'permission denied');
   perform test_data.expect_error('select * from public.admin_boards()', 'permission denied');
   perform test_data.expect_error('select * from public.admin_wishes()', 'permission denied');
+  perform test_data.expect_error('select * from public.admin_parents()', 'permission denied');
   perform test_data.expect_error('select public.is_app_admin()', 'permission denied');
   perform test_data.expect_error('select count(*) from public.app_admins', 'permission denied');
 
@@ -101,6 +102,7 @@ begin
     perform test_data.expect_error('select public.admin_stats()', 'Not authorised');
     perform test_data.expect_error('select * from public.admin_boards()', 'Not authorised');
     perform test_data.expect_error('select * from public.admin_wishes()', 'Not authorised');
+    perform test_data.expect_error('select * from public.admin_parents()', 'Not authorised');
     perform test_data.expect_error(format('select public.admin_set_wish_hidden(%L, true)', v_zed), 'Not authorised');
     perform test_data.expect_error(format('select public.admin_clear_reports(%L)', v_zed), 'Not authorised');
     perform test_data.expect_error('select public.grant_app_admin(''pat@example.test'')', 'permission denied');
@@ -158,6 +160,39 @@ begin
   perform test_data.check((select count(*) from public.admin_boards(50, 0, 'other')) = 1, 'boards search');
   perform test_data.check((select count(*) from public.admin_boards(50, 0, '%')) = 0, 'boards search escapes wildcards');
 
+  -- ---------------- parents list (full emails, admin only) ----------------
+  perform test_data.check((select count(*) from public.admin_parents()) = 2, 'two email users listed');
+  select * into r from public.admin_parents() where email = 'pat@example.test';
+  perform test_data.check(r.email = 'pat@example.test', 'full pat email is returned to the admin');
+  perform test_data.check(r.display_name = 'Pat', 'pat display name');
+  perform test_data.check(r.boards @> '[{"board_name":"Other Family","role":"parent"}]'::jsonb
+    and jsonb_array_length(r.boards) = 1, 'pat board role');
+  perform test_data.check(r.last_sign_in_at is not null and r.first_seen_at is not null, 'pat first-seen and last sign-in present');
+  select * into r from public.admin_parents() where email = 'Owner@Example.test';
+  perform test_data.check(r.display_name = 'Owner'
+    and r.boards @> '[{"board_name":"Carino Family","role":"parent"}]'::jsonb, 'owner row and board role');
+  perform test_data.check((select email from public.admin_parents() limit 1) = 'Owner@Example.test', 'parents ordered by last sign-in desc');
+  perform test_data.check((select count(*) from public.admin_parents(50, 0, 'pat@')) = 1, 'search by email');
+  perform test_data.check((select count(*) from public.admin_parents(50, 0, 'other')) = 1, 'search by board name');
+  perform test_data.check((select count(*) from public.admin_parents(50, 0, 'Owner')) = 1, 'search by name');
+  perform test_data.check((select count(*) from public.admin_parents(50, 0, '%')) = 0, 'parents search escapes wildcards');
+  perform test_data.check((select count(*) from public.admin_parents(1, 0)) = 1
+    and (select min(total_count) from public.admin_parents(1, 0)) = 2, 'parents paginate with total_count');
+  perform test_data.check((select count(*) from public.admin_parents(1, 1)) = 1, 'parents page 2');
+  perform test_data.check(not exists (
+    select 1 from public.admin_parents() p
+    where p.user_id in (KID::uuid, GIVER::uuid, R1::uuid, R2::uuid, R3::uuid, '00000000-0000-0000-0000-00000000ad08'::uuid)
+  ), 'anonymous users are excluded');
+
+  perform test_data.logout();
+  insert into auth.users (id, email, is_anonymous, created_at, last_sign_in_at)
+  values ('00000000-0000-0000-0000-00000000ad09', 'newparent@example.test', false, now() - interval '2 days', null);
+  perform test_data.check((select count(*) from public.admin_audit where action = 'list_parents' and admin_id = OWNER::uuid) > 0, 'listing parents is logged');
+  perform test_data.login(OWNER, false);
+  perform test_data.check((select count(*) from public.admin_parents()) = 3, 'a signed-in user with no board is still listed');
+  select * into r from public.admin_parents() where email = 'newparent@example.test';
+  perform test_data.check(r.display_name is null and r.boards = '[]'::jsonb and r.last_sign_in_at is null, 'no-board parent has empty role');
+
   -- ---------------- wishes table ----------------
   perform test_data.check((select count(*) from public.admin_wishes()) = 5, 'five wishes listed');
   perform test_data.check((select first_name from public.admin_wishes(50, 0, 'bea')) = 'Bea', 'kid shown by first name only');
@@ -194,18 +229,35 @@ begin
   perform test_data.check((select count(*) from public.admin_audit where action = 'reveal_givers' and admin_id = OWNER::uuid) = 2, 'each reveal is logged');
   perform test_data.login(OWNER, false);
 
-  -- ---------------- nothing sensitive in any output ----------------
+  -- ---------------- nothing sensitive in any non-parents output ----------------
+  -- admin_parents is the only function allowed to return a full email, and only
+  -- to an app admin (checked above). Every other admin RPC must still mask or omit them.
   select string_agg(x, ' ') into v_everything from (
     select public.admin_stats()::text as x
     union all select to_jsonb(b)::text from public.admin_boards() b
     union all select to_jsonb(w)::text from public.admin_wishes(200, 0, null, null, null, null, null, null, true) w
   ) t;
   perform test_data.logout();
-  perform test_data.check(v_everything not ilike '%owner@example.test%' and v_everything not ilike '%pat@example.test%', 'no full emails in admin output');
+  perform test_data.check(v_everything not ilike '%owner@example.test%' and v_everything not ilike '%pat@example.test%'
+    and v_everything not ilike '%newparent@example.test%', 'no full emails in stats, boards or wishes');
   perform test_data.check(v_everything not like '%secret note xyz%' and v_everything not like '%I will wrap it%', 'no grant notes in admin output');
   perform test_data.check(not exists (select 1 from public.board_secrets s where position(s.share_code in v_everything) > 0), 'no share codes in admin output');
   perform test_data.check(not exists (select 1 from public.board_claims c where position(c.code_hash in v_everything) > 0), 'no claim hashes in admin output');
   perform test_data.check(v_everything not like '%Zed Zee%', 'no second names in admin output');
+
+  perform test_data.check(not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and column_name ilike '%email%'
+  ), 'no email column on any public table or view');
+
+  perform test_data.login(PAT, false);
+  perform test_data.expect_error('select email from auth.users', 'permission denied');
+  select string_agg(to_jsonb(m)::text, ' ') into v_text from public.board_members_list((select id from public.boards where name = 'Other Family')) m;
+  perform test_data.check(coalesce(v_text, '') not ilike '%@%', 'family member list has no emails');
+  perform test_data.as_anon();
+  select string_agg(to_jsonb(w)::text, ' ') into v_text from public.public_wishes() w;
+  perform test_data.check(coalesce(v_text, '') not ilike '%@%', 'community board has no emails');
+  perform test_data.logout();
 
   -- the admin has no special access to family tables
   perform test_data.login(OWNER, false);
@@ -237,8 +289,12 @@ begin
   perform test_data.check(public.revoke_app_admin('owner@example.test') like 'That email was not%', 'revoke is idempotent');
   perform test_data.login(OWNER, false);
   perform test_data.expect_error('select public.admin_stats()', 'Not authorised');
+  perform test_data.expect_error('select * from public.admin_parents()', 'Not authorised');
   perform test_data.logout();
   perform test_data.check(public.grant_app_admin('owner@example.test') like 'Done%', 're-grant works');
+  perform test_data.login(OWNER, false);
+  perform test_data.check((select count(*) from public.admin_parents()) = 3, 'parents list works again after re-grant');
+  perform test_data.logout();
 
   raise warning 'admin assertions passed';
 end $$;

@@ -3,7 +3,8 @@
 // Owner dashboard UI (#admin). Every number and row comes from admin_* RPCs
 // that check the allowlist on the server; this page only draws what it is
 // given. Rows are built with textContent, never innerHTML, because wish text
-// is typed by kids.
+// is typed by kids. Full parent emails are drawn only in the Parents section,
+// and only after is_app_admin() returns true.
 (function (root) {
   const PAGE = 25;
 
@@ -36,6 +37,69 @@
     return d.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Australia/Sydney' });
   }
 
+  function formatDateTime(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('en-AU', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: 'Australia/Sydney',
+    });
+  }
+
+  function roleLabel(role) {
+    if (role === 'parent') return 'Parent';
+    if (role === 'kid') return 'Kid';
+    if (role === 'giver') return 'Secret Santa';
+    return role || '';
+  }
+
+  function roleSummary(boards) {
+    const list = Array.isArray(boards) ? boards : [];
+    if (!list.length) return 'No board yet';
+    return list.map((b) => {
+      const role = roleLabel(b.role);
+      const name = b.board_name || 'a board';
+      return role ? role + ' on ' + name : name;
+    }).join('; ');
+  }
+
+  // Spreadsheet-safe CSV: quote every field and prefix formula-like values
+  // so Excel / Sheets will not treat them as a formula.
+  function csvEscape(value) {
+    if (value == null) return '""';
+    let s = String(value);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+
+  function parentsToCsv(rows) {
+    const header = ['Email', 'Name', 'First seen', 'Last sign-in', 'Board role'].map(csvEscape).join(',');
+    const lines = (rows || []).map((r) => [
+      r.email || '',
+      r.display_name || '',
+      formatDateTime(r.first_seen_at),
+      formatDateTime(r.last_sign_in_at),
+      roleSummary(r.boards),
+    ].map(csvEscape).join(','));
+    return header + '\r\n' + lines.join('\r\n') + (lines.length ? '\r\n' : '');
+  }
+
+  function csvFileName(now) {
+    const d = now || new Date();
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Australia/Sydney',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(d);
+    const pick = (type) => parts.find((p) => p.type === type).value;
+    return 'wishboard-parents-' + pick('year') + '-' + pick('month') + '-' + pick('day') + '.csv';
+  }
+
   function statCards(stats) {
     const n = (key) => Number(stats[key] || 0);
     return [
@@ -53,7 +117,7 @@
     ];
   }
 
-  const exported = { PAGE, pageRange, statusLabel, communityLabel, formatDate, statCards };
+  const exported = { PAGE, pageRange, statusLabel, communityLabel, formatDate, formatDateTime, roleLabel, roleSummary, csvEscape, parentsToCsv, csvFileName, statCards };
   if (typeof module === 'object' && module.exports) module.exports = exported;
   root.WishboardAdminLogic = exported;
 
@@ -65,8 +129,10 @@
   const state = {
     boardsOffset: 0,
     wishesOffset: 0,
+    parentsOffset: 0,
     board: null,
     searchTimer: null,
+    parentSearchTimer: null,
   };
   let cloud = null;
 
@@ -163,6 +229,31 @@
     });
   }
 
+  function renderParents(result) {
+    const body = els.parents.querySelector('tbody');
+    body.replaceChildren();
+    result.rows.forEach((p) => {
+      const tr = el('tr');
+      tr.appendChild(cell(p.email, 'strong'));
+      tr.appendChild(cell(p.display_name || ''));
+      tr.appendChild(cell(formatDateTime(p.first_seen_at)));
+      tr.appendChild(cell(formatDateTime(p.last_sign_in_at)));
+      tr.appendChild(cell(roleSummary(p.boards)));
+      body.appendChild(tr);
+    });
+    if (!result.rows.length) {
+      const tr = el('tr');
+      const td = cell('No parents match this search.');
+      td.colSpan = 5;
+      tr.appendChild(td);
+      body.appendChild(tr);
+    }
+    renderPager(els.parentsPager, result.total, state.parentsOffset, (next) => {
+      state.parentsOffset = next;
+      loadParents();
+    });
+  }
+
   function filters() {
     return {
       limit: PAGE,
@@ -252,6 +343,65 @@
     }
   }
 
+  function showParentsNotice(message) {
+    if (!els.parentsNotice) return;
+    els.parentsNotice.hidden = !message;
+    els.parentsNotice.textContent = message || '';
+  }
+
+  let parentTicket = 0;
+  async function loadParents() {
+    const ticket = parentTicket + 1;
+    parentTicket = ticket;
+    showParentsNotice('');
+    try {
+      const result = await cloud.adminParents(PAGE, state.parentsOffset, els.parentSearch ? els.parentSearch.value : '');
+      if (ticket !== parentTicket) return;
+      renderParents(result);
+    } catch (err) {
+      if (ticket !== parentTicket) return;
+      if (err.updateNeeded) {
+        showParentsNotice('The parents list needs the latest database update (006_admin_parents.sql). The rest of this dashboard still works.');
+      } else {
+        showError(err.message);
+      }
+    }
+  }
+
+  function onParentSearch() {
+    state.parentsOffset = 0;
+    loadParents();
+  }
+
+  async function downloadParentsCsv() {
+    showError('');
+    try {
+      const all = [];
+      let offset = 0;
+      let total = Infinity;
+      const search = els.parentSearch ? els.parentSearch.value : '';
+      while (offset < total) {
+        const result = await cloud.adminParents(200, offset, search);
+        all.push.apply(all, result.rows);
+        total = result.total;
+        if (!result.rows.length) break;
+        offset += result.rows.length;
+      }
+      const csv = parentsToCsv(all);
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = csvFileName();
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
   let wishTicket = 0;
   async function loadWishes() {
     const ticket = wishTicket + 1;
@@ -290,6 +440,11 @@
     els.hidden = $('owner-hidden');
     els.reported = $('owner-reported');
     els.givers = $('owner-givers');
+    els.parents = $('owner-parents');
+    els.parentsPager = $('owner-parents-pager');
+    els.parentSearch = $('owner-parent-search');
+    els.parentsNotice = $('owner-parents-notice');
+    els.parentsCsv = $('owner-parents-csv');
   }
 
   let bound = false;
@@ -302,6 +457,14 @@
       clearTimeout(state.searchTimer);
       state.searchTimer = setTimeout(onFilterChange, 300);
     });
+    if (els.parentSearch) {
+      $('owner-parent-filters').addEventListener('submit', (e) => e.preventDefault());
+      els.parentSearch.addEventListener('input', () => {
+        clearTimeout(state.parentSearchTimer);
+        state.parentSearchTimer = setTimeout(onParentSearch, 300);
+      });
+    }
+    if (els.parentsCsv) els.parentsCsv.addEventListener('click', downloadParentsCsv);
   }
 
   // Draws the dashboard for the signed-in user, or a polite refusal.
@@ -314,6 +477,7 @@
     els.content.hidden = true;
     state.boardsOffset = 0;
     state.wishesOffset = 0;
+    state.parentsOffset = 0;
     state.board = null;
     let allowed = false;
     try {
@@ -329,7 +493,7 @@
       return;
     }
     els.content.hidden = false;
-    await Promise.all([loadStats(), loadBoards(), loadWishes()]);
+    await Promise.all([loadStats(), loadParents(), loadBoards(), loadWishes()]);
   }
 
   root.WishboardAdmin = { open };

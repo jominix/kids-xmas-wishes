@@ -155,9 +155,35 @@
         </div>
         <p id="owner-denied" class="form-error" hidden role="alert"></p>
         <div id="owner-content" hidden>
-          <p class="hint">A site-wide view for the owner. Kids appear by first name only, parent emails are masked, and share codes and Secret Santa notes are never shown.</p>
+          <p class="hint">A site-wide view for the owner. Kids appear by first name only. Full parent emails are shown only in the Parents section below, and only after the server confirms you are an admin. Share codes and Secret Santa notes are never shown. The families table still shows abbreviated emails only.</p>
           <p id="owner-error" class="form-error" hidden role="alert"></p>
           <div id="owner-stats" class="stat-grid"></div>
+
+          <div class="owner-section-head">
+            <h3>Parents</h3>
+            <button type="button" class="btn btn-ghost" id="owner-parents-csv">Download CSV</button>
+          </div>
+          <p class="hint">People who have signed in with an email. This list is visible only to you.</p>
+          <p id="owner-parents-notice" class="hint" hidden role="status"></p>
+          <form id="owner-parent-filters" class="owner-filters" novalidate>
+            <label class="field grow">
+              <span>Search</span>
+              <input id="owner-parent-search" type="text" maxlength="80" autocomplete="off" placeholder="Email, name or family">
+            </label>
+          </form>
+          <div class="table-scroll">
+            <table class="owner-table" id="owner-parents">
+              <caption class="sr-only">Registered parents and their email addresses</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Email</th><th scope="col">Name</th><th scope="col">First seen</th>
+                  <th scope="col">Last sign-in</th><th scope="col">Board role</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="pager" id="owner-parents-pager"></div>
 
           <h3>Families</h3>
           <div class="table-scroll">
@@ -167,7 +193,7 @@
                 <tr>
                   <th scope="col">Family</th><th scope="col">Parents</th><th scope="col">Kids</th><th scope="col">Santas</th>
                   <th scope="col">Wishes</th><th scope="col">Granted</th><th scope="col">Reports</th><th scope="col">Added</th>
-                  <th scope="col">Parent emails</th><th scope="col"><span class="sr-only">Actions</span></th>
+                  <th scope="col">Abbreviated emails</th><th scope="col"><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody></tbody>

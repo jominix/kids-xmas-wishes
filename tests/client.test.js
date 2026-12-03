@@ -101,14 +101,14 @@ test('createCloud wraps RPC errors and join failures', async () => {
   assert.deepEqual(add, { p_board: 'b', p_wish: 'kite', p_name: 'Mia', p_age: null, p_why: '', p_avatar: '⭐' });
 });
 
-test('schema.sql is generated from 004 (same body)', async () => {
+test('schema.sql is generated from 004, 005 and 006 (same bodies)', async () => {
   const { buildSchema } = await import('../scripts/build-schema.mjs');
   assert.equal(readFileSync(join(root, 'supabase/schema.sql'), 'utf8'), buildSchema());
 });
 
 test('every pgcrypto call in 004 is pinned to extensions', () => {
   let total = 0;
-  ['004_multi_family.sql', '005_owner_dashboard.sql'].forEach((f) => {
+  ['004_multi_family.sql', '005_owner_dashboard.sql', '006_admin_parents.sql'].forEach((f) => {
     const sql = readFileSync(join(root, 'supabase/migrations/' + f), 'utf8');
     const calls = sql.match(/[\w.]*\b(gen_random_bytes|digest|crypt|gen_salt|hmac)\s*\(/g) || [];
     calls.forEach((c) => assert.match(c, /^extensions\./, f + ': ' + c));
@@ -120,7 +120,7 @@ test('every pgcrypto call in 004 is pinned to extensions', () => {
 test('no secrets, owner email or em-dashes in shipped files', () => {
   const files = ['index.html', 'app.js', 'family.js', 'cloud.js', 'links.js', 'store.js', 'admin.js', 'config.js',
     'supabase/schema.sql', 'supabase/migrations/004_multi_family.sql', 'supabase/migrations/005_owner_dashboard.sql',
-    'README.md', 'ARCHITECTURE.md'];
+    'supabase/migrations/006_admin_parents.sql', 'README.md', 'ARCHITECTURE.md'];
   files.forEach((f) => {
     const text = readFileSync(join(root, f), 'utf8');
     assert.doesNotMatch(text, /service_role\s*[:=]|sb_secret_[A-Za-z0-9]/, f + ' has a secret');
@@ -157,6 +157,7 @@ test('admin calls return rows with the total and surface refusals politely', asy
     async rpc(name) {
       if (name === 'admin_boards') return { data: [{ total_count: '7', name: 'A' }], error: null };
       if (name === 'admin_wishes') return { data: [], error: null };
+      if (name === 'admin_parents') return { data: [{ total_count: '2', email: 'a@example.test' }], error: null };
       if (name === 'is_app_admin') return { data: null, error: { message: 'Not authorised.' } };
       return { data: null, error: null };
     },
@@ -165,6 +166,7 @@ test('admin calls return rows with the total and surface refusals politely', asy
   const cloud = Cloud.createCloud(client);
   assert.deepEqual(await cloud.adminBoards(25, 0, ''), { rows: [{ total_count: '7', name: 'A' }], total: 7 });
   assert.deepEqual(await cloud.adminWishes({}), { rows: [], total: 0 });
+  assert.deepEqual(await cloud.adminParents(25, 0, ''), { rows: [{ total_count: '2', email: 'a@example.test' }], total: 2 });
   await assert.rejects(cloud.isAdmin(), /not authorised to view this page/);
 });
 
@@ -185,4 +187,51 @@ test('005 never returns share codes, claim hashes or grant notes', () => {
   const sql = readFileSync(join(root, 'supabase/migrations/005_owner_dashboard.sql'), 'utf8');
   assert.doesNotMatch(sql, /share_code|code_hash|\.note\b/);
   assert.match(sql, /_require_admin\(\)/);
+});
+
+test('006 parents list is admin-gated and does not touch share codes or notes', () => {
+  const sql = readFileSync(join(root, 'supabase/migrations/006_admin_parents.sql'), 'utf8');
+  assert.match(sql, /_require_admin\(\)/);
+  assert.match(sql, /security definer/i);
+  assert.match(sql, /search_path = ''/);
+  assert.match(sql, /revoke all on function public\.admin_parents/);
+  assert.match(sql, /grant execute on function public\.admin_parents[^;]+ to authenticated/);
+  assert.doesNotMatch(sql, /share_code|code_hash|grant_note|\.note\b/);
+});
+
+test('admin page helpers format roles and escape CSV formula injection', () => {
+  assert.equal(AdminLogic.roleSummary([]), 'No board yet');
+  assert.equal(AdminLogic.roleSummary([{ role: 'parent', board_name: 'Carino Family' }]), 'Parent on Carino Family');
+  assert.equal(
+    AdminLogic.roleSummary([
+      { role: 'parent', board_name: 'Carino Family' },
+      { role: 'giver', board_name: 'Other Family' },
+    ]),
+    'Parent on Carino Family; Secret Santa on Other Family',
+  );
+  assert.equal(AdminLogic.csvEscape(null), '""');
+  assert.equal(AdminLogic.csvEscape('ok'), '"ok"');
+  assert.equal(AdminLogic.csvEscape('say "hi"'), '"say ""hi"""');
+  assert.equal(AdminLogic.csvEscape('=CMD()'), '"\'=CMD()"');
+  assert.equal(AdminLogic.csvEscape('+1+1'), '"\'+1+1"');
+  assert.equal(AdminLogic.csvEscape('-1+1'), '"\'-1+1"');
+  assert.equal(AdminLogic.csvEscape('@SUM(A1)'), '"\'@SUM(A1)"');
+  assert.equal(AdminLogic.csvEscape('\t=CMD()'), '"\'\t=CMD()"');
+  const csv = AdminLogic.parentsToCsv([
+    {
+      email: '=1+1@evil.test',
+      display_name: 'Pat',
+      first_seen_at: '2026-12-01T00:00:00+11:00',
+      last_sign_in_at: '2026-12-04T08:00:00+11:00',
+      boards: [{ role: 'parent', board_name: 'Other Family' }],
+    },
+  ]);
+  assert.match(csv, /^"Email","Name","First seen","Last sign-in","Board role"\r\n/);
+  assert.match(csv, /"'=1\+1@evil\.test"/);
+  assert.match(csv, /"Pat"/);
+  assert.match(csv, /"Parent on Other Family"/);
+  assert.doesNotMatch(csv, /(?<=^|,)=/m);
+  assert.equal(AdminLogic.csvFileName(new Date('2026-12-03T14:00:00Z')), 'wishboard-parents-2026-12-04.csv');
+  assert.equal(AdminLogic.formatDateTime('not-a-date'), '');
+  assert.match(AdminLogic.formatDateTime('2026-12-04T08:00:00+11:00'), /4 Dec 2026/);
 });

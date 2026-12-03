@@ -61,6 +61,11 @@ function run005() {
   return out.trim().split('\n').pop();
 }
 
+function run006() {
+  const out = mustPsql(['-At', '-f', join(root, 'supabase/migrations/006_admin_parents.sql')]);
+  return out.trim().split('\n').pop();
+}
+
 function scalar(sql) {
   return mustPsql(['-At', '-c', sql]).trim();
 }
@@ -242,6 +247,8 @@ async function main() {
     const claimCode = run004();
     run005();
     run005();
+    run006();
+    run006();
     loadFunctionShapes();
     check('004 printed a claim code', /^[0-9A-F]{4}(-[0-9A-F]{4}){7}$/.test(claimCode || ''), claimCode);
 
@@ -398,6 +405,7 @@ async function main() {
     check('non-admin sees not authorised', /not authorised/.test(await text(second, '#owner-denied')));
     check('non-admin sees no dashboard content', await second.$eval('#owner-content', (n) => n.hidden));
     check('non-admin page holds no family data', !/Carino|Uncle Sam|puppy/.test(await text(second, '#owner-main')));
+    check('non-admin markup holds no parent emails', !/@example\.test/.test(await second.$eval('#owner-main', (n) => n.textContent)));
     check('non-admin sees no dashboard link', await second.$eval('#link-admin', (n) => n.hidden));
 
     // A kid (anonymous) is asked to sign in with email instead.
@@ -411,7 +419,7 @@ async function main() {
     await parent.waitForFunction(() => document.body.dataset.view === 'board' && WishboardStore.role() === 'parent', { timeout: 10000 });
     check('admin sees the dashboard link', await visible(parent, '#link-admin'));
     await parent.click('#link-admin');
-    await parent.waitForFunction(() => document.body.dataset.view === 'admin' && document.querySelectorAll('#owner-boards tbody tr').length > 0 && document.querySelectorAll('#owner-wishes tbody tr').length > 0, { timeout: 10000 });
+    await parent.waitForFunction(() => document.body.dataset.view === 'admin' && document.querySelectorAll('#owner-boards tbody tr').length > 0 && document.querySelectorAll('#owner-wishes tbody tr').length > 0 && document.querySelectorAll('#owner-parents tbody tr').length > 0, { timeout: 10000 });
     await shot(parent, '6-owner');
 
     const cards = await parent.$$eval('#owner-stats .stat-card', (ns) => Object.fromEntries(ns.map((n) => [n.querySelector('.stat-label').textContent, Number(n.querySelector('.stat-value').textContent)])));
@@ -424,8 +432,17 @@ async function main() {
 
     const rows = await parent.$$eval('#owner-boards tbody tr', (trs) => trs.map((tr) => tr.innerText));
     check('boards table lists both families', rows.length === 2 && rows.some((r) => /Carino Family/.test(r)) && rows.some((r) => /Other Family/.test(r)), rows.join(' | '));
+    const boardsText = await text(parent, '#owner-boards');
+    const parentsText = await text(parent, '#owner-parents');
     const pageText = await text(parent, '#owner-main');
-    check('parent emails are masked', /p\*\*\*@example\.test/.test(pageText) && !/parent@example\.test|someone@example\.test/.test(pageText));
+    check('families table still masks emails', /p\*\*\*@example\.test/.test(boardsText) && !/parent@example\.test|someone@example\.test/.test(boardsText));
+    check('parents table shows full emails', /parent@example\.test/.test(parentsText) && /someone@example\.test/.test(parentsText), parentsText);
+    check('parents table shows board roles', /Parent on Carino Family/.test(parentsText) && /Parent on Other Family/.test(parentsText), parentsText);
+    check('download CSV is available', await visible(parent, '#owner-parents-csv'));
+    const csv = await parent.evaluate(() => WishboardAdminLogic.parentsToCsv([
+      { email: '=CMD()', display_name: 'Pat', first_seen_at: '', last_sign_in_at: '', boards: [{ role: 'parent', board_name: 'Carino Family' }] },
+    ]));
+    check('CSV escapes formula values', csv.startsWith('"Email"') && csv.includes('"\'=CMD()"') && /Parent on Carino Family/.test(csv));
     check('no share codes on the page', !pageText.includes(code) && !pageText.includes(newCode));
     check('giver names are hidden by default', !/Uncle Sam|Aunty Jo/.test(pageText) && await parent.$eval('#owner-giver-head', (n) => n.hidden));
     check('kids shown by first name', /Mia/.test(await text(parent, '#owner-wishes')) && !/Mia /.test(await text(parent, '#owner-wishes tbody tr:first-child td:first-child')));

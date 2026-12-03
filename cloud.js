@@ -290,6 +290,14 @@
       async adminClearReports(wishId) {
         await rpc('admin_clear_reports', { p_wish: wishId });
       },
+      async adminParents(limit, offset, search) {
+        const rows = (await rpc('admin_parents', {
+          p_limit: limit || 50,
+          p_offset: offset || 0,
+          p_search: String(search || '').trim() || null,
+        })) || [];
+        return { rows, total: rows.length ? Number(rows[0].total_count) : 0 };
+      },
 
       // ---------- realtime ----------
       subscribe(boardId, onChange) {

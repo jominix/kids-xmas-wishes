@@ -17,6 +17,7 @@ LEGACY_SEED="$ROOT/tests/sql/legacy-seed.sql"
 V2_ASSERTIONS="$ROOT/tests/sql/v2-assertions.sql"
 MIMIC="$ROOT/tests/sql/supabase-mimic.sql"
 MIGRATION_005="$ROOT/supabase/migrations/005_owner_dashboard.sql"
+MIGRATION_006="$ROOT/supabase/migrations/006_admin_parents.sql"
 ADMIN_ASSERTIONS="$ROOT/tests/sql/admin-assertions.sql"
 
 if ! command -v psql >/dev/null 2>&1; then
@@ -185,7 +186,7 @@ CODE="$(run_004 "$DB")"
 drop_db "$DB"
 echo "Scenario E passed."
 
-echo "=== Scenario A: owner dashboard (005) on top of the migrated v1 data, run twice ==="
+echo "=== Scenario A: owner dashboard (005 + 006) on top of the migrated v1 data, run twice ==="
 DB=wishboard_v2_admin
 create_db "$DB"
 prepare_mimic "$DB"
@@ -193,26 +194,35 @@ psql_db "$DB" -q -f "$FIXTURE_WITH_002" >/dev/null
 psql_db "$DB" -q -f "$MIGRATION_003" >/dev/null
 psql_db "$DB" -q -f "$LEGACY_SEED" >/dev/null
 expect_failure "005 refuses to run before 004" "Run 004" psql_db "$DB" -q -f "$MIGRATION_005"
+expect_failure "006 refuses to run before 005" "Run 005" psql_db "$DB" -q -f "$MIGRATION_006"
 run_004 "$DB" >/dev/null
+expect_failure "006 still refuses after 004 only" "Run 005" psql_db "$DB" -q -f "$MIGRATION_006"
 psql_db "$DB" -q -1 -f "$MIGRATION_005" >/dev/null 2>&1
 OUT="$(psql_db "$DB" -q -At -f "$MIGRATION_005" 2>/dev/null | tail -n 1)"
 grep -q 'grant_app_admin' <<<"$OUT" || { echo "FAILED: 005 should end with next-step text, got '$OUT'"; exit 1; }
 echo "ok: 005 ran twice"
+psql_db "$DB" -q -1 -f "$MIGRATION_006" >/dev/null 2>&1
+OUT="$(psql_db "$DB" -q -At -f "$MIGRATION_006" 2>/dev/null | tail -n 1)"
+grep -q 'Parents list installed' <<<"$OUT" || { echo "FAILED: 006 should end with next-step text, got '$OUT'"; exit 1; }
+echo "ok: 006 ran twice"
 psql_db "$DB" -q -f "$ADMIN_ASSERTIONS"
 psql_db "$DB" -q -f "$MIGRATION_005" >/dev/null 2>&1
+psql_db "$DB" -q -f "$MIGRATION_006" >/dev/null 2>&1
 psql_db "$DB" -q -At -c "select count(*) from public.app_admins" | grep -qx 1
-echo "ok: re-running 005 keeps the allowlist"
+psql_db "$DB" -q -At -c "select to_regprocedure('public.admin_parents(integer,integer,text)') is not null" | grep -qx t
+echo "ok: re-running 005 and 006 keeps the allowlist and the parents list"
 drop_db "$DB"
 echo "Scenario A passed."
 
-echo "=== Scenario F2: fresh schema.sql also contains the dashboard ==="
+echo "=== Scenario F2: fresh schema.sql also contains the dashboard and parents list ==="
 DB=wishboard_v2_fresh_admin
 create_db "$DB"
 prepare_mimic "$DB"
 psql_db "$DB" -q -f "$SCHEMA" >/dev/null
 psql_db "$DB" -q -c "select public.grant_app_admin('x@example.test')" >/dev/null
 psql_db "$DB" -q -f "$MIGRATION_005" >/dev/null 2>&1
-psql_db "$DB" -q -At -c "select to_regprocedure('public.admin_stats()') is not null and to_regclass('public.app_admins') is not null" | grep -qx t
+psql_db "$DB" -q -f "$MIGRATION_006" >/dev/null 2>&1
+psql_db "$DB" -q -At -c "select to_regprocedure('public.admin_stats()') is not null and to_regclass('public.app_admins') is not null and to_regprocedure('public.admin_parents(integer,integer,text)') is not null" | grep -qx t
 drop_db "$DB"
 echo "Scenario F2 passed."
 
