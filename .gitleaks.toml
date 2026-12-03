@@ -1,0 +1,27 @@
+# Extends the default Gitleaks rules.
+# Allowlists cover documented public-by-design values and identifier false positives only.
+title = "kids-xmas-wishes"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Build caches and dependencies (not committed)"
+paths = [
+  '''(?:^|/)(?:\.idea|node_modules|supabase/\.temp)/''',
+]
+
+[[allowlists]]
+description = "Supabase publishable (anon) key in config.js, public by design and protected by RLS. Never allowlist a service_role or sb_secret key."
+paths = [
+  '''(?:^|/)config\.js$''',
+]
+
+[[allowlists]]
+description = "False positive: generic-api-key flags the public legacy_key board slug, which is not a credential"
+paths = [
+  '''(?:^|/)ARCHITECTURE\.md$''',
+  '''(?:^|/)tests/rpc\.test\.sh$''',
+  '''(?:^|/)tests/sql/.*\.sql$''',
+  '''(?:^|/)supabase/(schema\.sql|migrations/004_multi_family\.sql)$''',
+]

@@ -3,3 +3,23 @@
 Thumbs.db
 node_modules/
 package-lock.json
+
+# Secrets / IDE (added to catch credentials and local files)
+.env
+.env.*
+!.env.example
+local.properties
+*.jks
+*.keystore
+keystore.properties
+*.pem
+*.p12
+*.key
+secrets.*
+secrets/
+google-services.json
+client_secret*.json
+supabase/.temp/
+.idea/
+*.iml
+
