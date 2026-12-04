@@ -65,7 +65,7 @@ begin
   return query
   with parents as (
     select u.id as user_id,
-           u.email,
+           u.email::text as email,
            (select string_agg(distinct n, ', ' order by n)
               from (
                 select nullif(btrim(m.display_name), '') as n
@@ -92,11 +92,11 @@ begin
   )
   select p.user_id,
          p.email,
-         p.display_name,
+         p.display_name::text,
          p.first_seen_at,
          p.last_sign_in_at,
          p.boards,
-         count(*) over ()
+         count(*) over ()::bigint
   from parents p
   where btrim(coalesce(p_search, '')) = ''
      or p.email ilike v_like
